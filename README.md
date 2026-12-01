@@ -47,12 +47,13 @@ the published macOS arm64 artifact was independently consumed from `maven.chdb.i
   engine does. Each package records the figure it was built against in its
   `manifest.properties`, and CI runs the whole test suite on AlmaLinux 8 to demonstrate the
   floor rather than infer it from symbol versions.
-- **Engine in this source branch:** chDB Core **26.11.1**, pinned. Published Java
-  `1.1.0-rc.1` uses this core; the older `1.0.0-rc.2` uses `26.11.0-rc.2`. The C ABI is
-  version-locked, so the driver
-  refuses to run against a different engine build rather than risking a struct-layout mismatch.
-  This stable core meets the engine-release requirement for the planned Java `1.1.0`, but the
-  remaining Java release gates still apply ([work plan §4.3](CHDB_JAVA_V1_WORK_PLAN.md)).
+- **Engine in this source branch:** chDB Core **26.11.2-rc.3**, pinned. It is a chdb-core
+  *pre-release*, pinned for its scalar function ABI. Java `1.1.0-rc.1` and `1.1.0` use stable
+  core `26.11.1`; the older `1.0.0-rc.2` uses `26.11.0-rc.2`. The C ABI is version-locked, so
+  the driver refuses to run against a different engine build rather than risking a
+  struct-layout mismatch. A binding on an engine RC is itself an RC, so only `1.2.0-rc.<n>`
+  versions can be cut from this branch until a stable core is pinned
+  ([work plan §4.3](CHDB_JAVA_V1_WORK_PLAN.md)).
 - **Not supported:** Windows, musl (Alpine), 32-bit, GraalVM Native Image, Android.
 
 ## Installing
@@ -117,8 +118,8 @@ in `1.1.0-rc.1`. There is no all-platforms package, on purpose: it would be the 
 SemVer, on the binding alone: `1.1.0` is the first stable release and a major bump means a breaking
 change to the Java API. The engine version is not part of it — it is in each package's
 `manifest.properties`, pinned in [`scripts/engine.properties`](scripts/engine.properties) and
-named in the release notes (`26.11.0-rc.2` for the published Java RC, `26.11.1`
-in this development branch), and the driver refuses to load any other build.
+named in the release notes (`26.11.1` for Java `1.1.0`, `26.11.2-rc.3` in this development
+branch), and the driver refuses to load any other build.
 
 The first test versions were `1.0.0-rc.1` and `1.0.0-rc.2`; `1.0.0` GA is intentionally skipped.
 The first stable Maven release is planned as `1.1.0`. RCs use the permanent `com.clickhouse.chdb` groupId,

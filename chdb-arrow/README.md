@@ -244,9 +244,9 @@ engine and JNI shim in the directory given by `-Dchdb.library.path`. The publish
 interchangeable. Arrow Java 19.0.0 on classpath also requires
 `--add-opens=java.base/java.nio=ALL-UNNAMED` on supported JDKs.
 
-The current source pins stable chDB core `26.11.1`. For a macOS arm64 release-asset
-smoke test, compile the Java side (`mvn -pl chdb-jdbc -am compile`), then run
-`scripts/build-native.sh macos-aarch64`. That script downloads the exact v26.11.1 asset,
+The current source pins chDB core `26.11.2-rc.3`, a pre-release. For a macOS arm64
+release-asset smoke test, compile the Java side (`mvn -pl chdb-jdbc -am compile`), then run
+`scripts/build-native.sh macos-aarch64`. That script downloads the exact v26.11.2-rc.3 asset,
 verifies its SHA-256 and stages the engine plus JNI shim in
 `chdb-native-macos-aarch64/target/native/`. Run the opt-in test with the staged pair:
 
@@ -269,7 +269,7 @@ platform, and run its `scripts/build-native.sh <platform-id>` first.
 
 The earlier core `26.11.0-rc.2` omitted a `get_schema` release during registration:
 a value-correct Java scan left 148 bytes in the Arrow allocator. The later rc.3 fix
-is included in v26.11.1, so the Arrow input and insert tests run on this baseline. CI exercises the
-same suite on all four native platforms and Java 11/17/21/25 without a version
-override. No production deployment should use a local `--local-engine` package or
+is included in v26.11.1 and v26.11.2-rc.3, so the Arrow input and insert tests run on this
+baseline. CI exercises the same suite on all four native platforms and Java 11/17/21/25
+without a version override. No production deployment should use a local `--local-engine` package or
 `chdb.skipEngineVersionCheck`.

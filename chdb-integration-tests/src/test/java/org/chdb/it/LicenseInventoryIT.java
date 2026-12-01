@@ -143,6 +143,11 @@ class LicenseInventoryIT extends NativeTestBase {
      * <p>numactl (LGPL) was in this set through engine v26.7.3 and left it with v26.11.0-rc.1,
      * whose chdb-core tree no longer has {@code contrib/numactl} at all, so it is a component
      * gone from the engine rather than one relicensed.
+     *
+     * <p>webpki-roots (MPL-2.0) was in this set through engine v26.11.1 and left it with
+     * v26.11.2-rc.3. That engine no longer vendors {@code webpki-roots-0.26.1}, the copy under
+     * MPL-2.0; the {@code 1.0.x} copies it keeps are CDLA-Permissive-2.0, so the component is
+     * still in the inventory, under that licence only.
      */
     private static Map<String, Set<String>> knownCopyleftOnly() {
         Map<String, Set<String>> known = new TreeMap<>();
@@ -157,7 +162,7 @@ class LicenseInventoryIT extends NativeTestBase {
                 new TreeSet<>(
                         java.util.Arrays.asList(
                                 "cbindgen", "defer-drop", "fortanix-sgx-abi",
-                                "shuffling-allocator", "timer", "webpki-roots")));
+                                "shuffling-allocator", "timer")));
         return known;
     }
 
