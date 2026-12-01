@@ -122,6 +122,23 @@ final class ChdbExceptions {
                 "0A000");
     }
 
+    /**
+     * The exception for chDB used from inside a scalar function.
+     *
+     * <p>chDB calls a scalar function in the middle of a query, on one of its own threads. A
+     * statement started there would wait for that query to finish -- for the connection's
+     * statement slot, or inside the engine -- while the query waits for the function, and chdb.h
+     * forbids the call for that reason. Refused here so that it fails the query rather than hangs it.
+     */
+    static SQLException insideScalarFunction() {
+        return new SQLFeatureNotSupportedException(
+                "chDB cannot be used from inside a scalar function: the function runs in the middle of"
+                        + " a query, and a statement, connection or registration started from it would wait"
+                        + " for that query to finish. Work out what the function needs before the query, or"
+                        + " pass it in as an argument.",
+                "0A000");
+    }
+
     /** The exception for a method called on a closed object. */
     static SQLException closed(String what) {
         return new SQLNonTransientException(what + " is closed", "HY010");

@@ -203,6 +203,38 @@ have their own, and the driver refuses with a diagnosis rather than mapping a se
 engine. In Tomcat, Spark or Flink this decides where the driver goes. See
 [docs/classloaders.md](docs/classloaders.md).
 
+## Scalar functions written in Java
+
+Java code can be called from SQL as a scalar function. The API follows duckdb-java's:
+
+```java
+ChdbFunctions.scalarFunction()
+        .withName("plus_one")
+        .withParameter("Int64")
+        .withReturnType("Int64")
+        .withFunction((Long x) -> x + 1)
+        .register(connection);
+// SELECT plus_one(toInt64(number)) FROM numbers(3)  ->  1, 2, 3
+```
+
+Types are ClickHouse type names, and values reach the function as the Java types `getObject`
+gives, with `java.time` for dates and timestamps. Three things differ from what you might expect:
+
+- **One registry per JVM.** A function belongs to the engine, not to the connection that
+  registered it: every connection sees it, and it stays until it is dropped, with
+  `ChdbFunctions.dropScalarFunction(name)` or by closing what `register` returned.
+- **NULLs are skipped by default.** A row with a NULL argument yields NULL without a call, the
+  opposite of duckdb-java's default; `withSpecialNullHandling()` passes them.
+- **It runs on the engine's threads**, several at once, so it must be thread-safe, and it must
+  not use chDB: a statement started from inside it is refused rather than left to deadlock.
+
+`withVolatile()` stops chDB folding a call into one value, and `withBinaryStrings()` passes
+`String` arguments as `byte[]`. The optional `chdb-arrow` module adds `ArrowFunctions`, the same
+declaration computed a batch at a time with Arrow vectors. It needs chdb-core **v26.11.2-rc.3**
+or later; against an older engine everything else works and registering a function fails with a
+message saying so. [docs/scalar-functions.md](docs/scalar-functions.md) has the whole type mapping
+and the rules.
+
 ## What works today
 
 | | |
@@ -216,6 +248,7 @@ engine. In Tomcat, Spark or Flink this decides where the driver goes. See
 | ✅ | Bounded memory on results far larger than the heap |
 | ✅ | Host JVM signal handlers preserved — see [signal handlers](docs/signal-handlers.md) |
 | ✅ | Native loading from the platform JAR, or a directory you point at |
+| ✅ | Scalar functions written in Java, row at a time or with Arrow batches — see [scalar functions](docs/scalar-functions.md) |
 | 🚧 | Framework smoke tests — HikariCP, MyBatis and jOOQ pass, and nothing on the full `DatabaseMetaData` surface throws; Spring `JdbcTemplate` is not yet verified, and ShardingSphere cannot parse a `jdbc:chdb:` URL at all — see [under a framework](docs/unsupported.md#under-a-framework) |
 | 🚧 | Soak tests; full-process ASan, which needs an upstream sanitizer build of chdb-core |
 | ❌ | Transactions, batch updates, scrollable/updatable result sets, `CallableStatement` |
@@ -269,6 +302,7 @@ but not exercised on an old macOS, because no such runner exists.
 | | |
 |---|---|
 | [Type mapping](docs/type-mapping.md) | ClickHouse ↔ JDBC ↔ Java, and how timezones are decided |
+| [Scalar functions](docs/scalar-functions.md) | Java functions called from SQL: the API, the type mapping, NULLs, threads and the JVM-wide registry |
 | [Unsupported JDBC](docs/unsupported.md) | What throws `SQLFeatureNotSupportedException`, and what to do instead |
 | [Native loading](docs/native-loading.md) | Where libraries come from, cache layout, system properties, error messages |
 | [Signal handlers](docs/signal-handlers.md) | What chDB does to your JVM's handlers, what the driver does about it, what you lose |
@@ -317,7 +351,7 @@ The resulting package is stamped `engine.source=local` and must not be published
 
 ```
 chdb-jdbc/                      pure-Java driver, loader and type mapping
-chdb-jni/                       the JNI shim (C++17, ~1400 lines)
+chdb-jni/                       the JNI shim (C++17, ~3300 lines)
 chdb-native-<platform>/         one Maven package per platform
 chdb-bom/                       legacy RC BOM (not published to Central)
 chdb-integration-tests/         tests that need a real engine

@@ -28,7 +28,7 @@ public final class ChdbNative {
      * Must equal {@code chdb_jni::kJniAbiVersion} in the shim and {@code
      * chdb.jni.abi.version} in the poms. Verified at load time before any other call.
      */
-    public static final int JNI_ABI_VERSION = 5;
+    public static final int JNI_ABI_VERSION = 6;
 
     /** Handle kinds, for {@link #openHandleCount(int)}. */
     public static final int KIND_CONNECTION = 1;
@@ -228,6 +228,57 @@ public final class ChdbNative {
 
     /** Releases the engine's stream handle. Idempotent. */
     public static native void rowBinaryClose(long stream);
+
+    // ---------------------------------------------------------------- scalar functions
+
+    /**
+     * Whether the loaded libchdb exports {@code chdb_create_scalar_function} and {@code
+     * chdb_drop_scalar_function}.
+     *
+     * <p>Optional symbols, resolved by {@code dlsym} like the classifier: they landed in chdb-core
+     * v26.11.2-rc.3, which is the pinned baseline, and an older engine the loader is pointed at
+     * cannot register functions but runs everything else.
+     */
+    public static native boolean scalarFunctionsAvailable();
+
+    /**
+     * {@code chdb_create_scalar_function}. On success chDB owns {@code callback}: it calls it on its
+     * own threads, and calls its {@code destroyed()} once the function is dropped and unused. Called
+     * through {@link ScalarFunctionCallback#register}, which keeps the count of live functions.
+     *
+     * @param argumentTypes ClickHouse type names, UTF-8, one per argument
+     * @param flags {@code ScalarFunctionCallback} flag bits
+     * @throws ChdbNativeException carrying chDB's error if the registration is refused
+     */
+    public static native void createScalarFunction(
+            long connection,
+            byte[] name,
+            byte[][] argumentTypes,
+            byte[] returnType,
+            int flags,
+            ScalarFunctionCallback callback);
+
+    /**
+     * {@code chdb_drop_scalar_function}, without a connection: a registration outlives every
+     * connection, and the call accepts none. chDB may destroy the function inside this call.
+     *
+     * @throws ChdbNativeException if no function has that name
+     */
+    public static native void dropScalarFunction(byte[] name);
+
+    /**
+     * Copies the Arrow array at these C Data addresses, children included, onto the Java heap.
+     *
+     * <p>Only for a scalar function's arguments, inside its callback: the addresses are chDB's and
+     * valid only for the call, which is why the buffers are copied rather than viewed.
+     */
+    public static native ArrowColumn copyArrowArray(long schemaAddress, long arrayAddress);
+
+    /**
+     * Fills the zeroed C Data structs at these addresses with a copy of {@code column} in native
+     * memory, which chDB then owns and frees through their release callbacks.
+     */
+    public static native void exportArrowArray(ArrowColumn column, long schemaAddress, long arrayAddress);
 
     // ---------------------------------------------------------------- diagnostics
 

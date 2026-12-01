@@ -3,6 +3,7 @@ package org.chdb.jdbc;
 import java.sql.SQLException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicReference;
+import org.chdb.internal.ScalarFunctionCallback;
 
 /**
  * Lets one statement at a time run on a chDB connection.
@@ -30,6 +31,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * A thread that opens a second result set without closing the first would wait for itself
  * forever. That is a caller bug, and a deadlock is the least useful way to report one, so
  * re-entry from the holding thread raises an exception naming the statement still open.
+ *
+ * <p>So does a statement started from inside a scalar function, from any thread: the query
+ * calling the function can hold this very slot, waiting for the function to return.
  */
 final class StatementSlot {
 
@@ -57,6 +61,11 @@ final class StatementSlot {
      * @throws SQLException if this thread already holds the slot, or the wait is interrupted
      */
     void acquire(String sql) throws SQLException {
+        // Before the wait, which is the deadlock: the query running the function may hold this
+        // very slot.
+        if (ScalarFunctionCallback.isRunningOnThisThread()) {
+            throw ChdbExceptions.insideScalarFunction();
+        }
         Holder current = holder.get();
         if (current != null && current.thread == Thread.currentThread()) {
             // Plain SQLException on purpose: JDBC 4 defines no subtype for SQLSTATE class 25,

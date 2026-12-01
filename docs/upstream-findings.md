@@ -48,6 +48,8 @@ pinned for the scalar function ABI (chdb-core #352):
 
 - **§2's table gained a sixth column**: at the tag the in-tree constant reads `26.11.1`, one
   release behind the tarball again.
+- **§6 gained two symbols**: `chdb_create_scalar_function` and `chdb_drop_scalar_function` are
+  optional the same way, for Java scalar functions.
 
 The rest still hold on the new engine, and the tests named against each are what demonstrates
 that — they run in `mvn verify` against whichever engine is pinned.
@@ -399,6 +401,15 @@ degrade rather than fail the load:
   statement has a result set to stream;
 - no `chdb_shutdown`: `ChdbNative.shutdown()` returns 2, and the engine threads are reaped by
   process exit as they always were.
+
+The scalar function ABI, `chdb_create_scalar_function` and `chdb_drop_scalar_function`, arrived
+in v26.11.2-rc.3 -- v26.11.1 exports 62 `chdb_*` symbols, v26.11.2-rc.3 the same 62 and these
+two, on all four platforms -- and is resolved the same way, for the same reason:
+
+- no scalar function ABI: `ChdbFunctions.isScalarFunctionSupported()` is false, and registering
+  a function throws an `SQLFeatureNotSupportedException` naming the release that has it. The
+  loader still loads the engine, and everything else runs. Measured by pointing the loader at
+  the v26.11.1 release library with `-Dchdb.skipEngineVersionCheck=true`.
 
 `chdb_shutdown()` turned out to be narrower than issue #8 assumed — see §9.
 

@@ -102,7 +102,8 @@ A high-throughput streaming insert path is on the post-V1 list; the engine's C A
 `prepareCall()` and every `CallableStatement` method throw. ClickHouse has no stored
 procedures.
 
-**Instead:** a `CREATE FUNCTION` UDF called from `SELECT`, or a parameterized view.
+**Instead:** a `CREATE FUNCTION` UDF called from `SELECT`, a function written in Java and
+registered with `ChdbFunctions` ([scalar functions](scalar-functions.md)), or a parameterized view.
 
 ## Generated keys
 

@@ -125,6 +125,7 @@ endif()
 
 add_library(chdb_java_jni SHARED
   src/chdb_jni.cpp
+  src/chdb_jni_functions.cpp
   src/chdb_jni_signals.cpp
   src/chdb_optional_api.cpp)
 
@@ -170,12 +171,17 @@ target_compile_options(chdb_java_jni PRIVATE
   # shim cannot accidentally interpose on a libchdb symbol.
   -fvisibility=hidden)
 
+# pthread keys and thread names, for the engine threads scalar functions attach to the JVM, and
+# the harness's own threads.
+find_package(Threads REQUIRED)
+
 if(CHDB_JNI_BUILD_TESTS)
   # Links only the translation units that need neither JNI nor the engine: the Arrow layout
-  # parser, the signal guard, and the header-only handle registry. Not linking libchdb is the
-  # entire point -- its allocator is what makes a preloaded ASan crash.
+  # and copies scalar functions use, the signal guard, and the header-only handle registry. Not
+  # linking libchdb is the entire point -- its allocator is what makes a preloaded ASan crash.
   add_executable(chdb_jni_test
     test/chdb_jni_test.cpp
+      src/chdb_jni_functions.cpp
       src/chdb_jni_signals.cpp)
   target_include_directories(chdb_jni_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
   target_compile_options(chdb_jni_test PRIVATE -Wall -Wextra -Wpedantic -g)
@@ -187,7 +193,6 @@ if(CHDB_JNI_BUILD_TESTS)
       target_compile_options(chdb_jni_test PRIVATE -fno-sanitize-recover=undefined)
     endif()
   endif()
-  find_package(Threads REQUIRED)
   target_link_libraries(chdb_jni_test PRIVATE Threads::Threads)
 endif()
 
@@ -224,7 +229,11 @@ set_target_properties(chdb_java_jni PROPERTIES
 # dlsym. glibc 2.34 merged libdl into libc, so a build on Ubuntu 22.04 links without it by
 # accident; on glibc 2.28 -- the floor this package targets -- the link fails with an undefined
 # reference. Found by building in a manylinux_2_28 container, which is why that build exists.
-target_link_libraries(chdb_java_jni PRIVATE "${CHDB_LIBRARY}" ${CMAKE_DL_LIBS})
+#
+# Threads::Threads is the same story for libpthread, which chdb_jni.cpp needs for the pthread
+# key that detaches an attached engine thread as it exits: merged into libc in 2.34, separate on
+# the 2.28 floor.
+target_link_libraries(chdb_java_jni PRIVATE "${CHDB_LIBRARY}" ${CMAKE_DL_LIBS} Threads::Threads)
 
 if(APPLE)
   # libchdb's install_name is @rpath/libchdb.so, so the shim needs an LC_RPATH of

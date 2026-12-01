@@ -11,6 +11,7 @@ It exchanges Arrow data through the native C Data/C Stream interfaces rather tha
 | Query an in-memory Java Arrow batch or reader | [Query a caller-owned Arrow batch](#query-a-caller-owned-arrow-batch) and [API and ownership notes](#api-and-ownership-notes) below |
 | Read typed results or insert a batch | [Read SQL results as Arrow batches](#read-sql-results-as-arrow-batches), [Insert a batch](#insert-a-batch-into-an-existing-table), and [`ArrowSessionTest`](src/test/java/org/chdb/arrow/ArrowSessionTest.java) |
 | Check output type options | [`ArrowOptions`](src/main/java/org/chdb/arrow/ArrowOptions.java) and [its tests](src/test/java/org/chdb/arrow/ArrowOptionsTest.java) |
+| Call Java from SQL as a scalar function, a batch at a time | [Scalar functions on Arrow batches](#scalar-functions-on-arrow-batches) below, the [scalar function guide](../docs/scalar-functions.md) and [`ArrowFunctionsTest`](src/test/java/org/chdb/arrow/ArrowFunctionsTest.java) |
 | Decide on Arrow Database Connectivity (ADBC) instead | An existing, verified Java ADBC client can use standard Arrow results or bulk ingest. It does not replace `registerOwnedReader` for a temporary SQL `FROM` source; Java Database Connectivity (JDBC) `ResultSet` is a separate row-oriented API. |
 
 This module README is the Java binding's Arrow entry point. See the [core ownership contract](https://github.com/chdb-io/chdb-core/blob/main/docs/NATIVE_ARROW_BINDING_CONTRACT.md) for native ABI details; the standard JDBC docs are not Arrow usage instructions.
@@ -74,6 +75,7 @@ import org.apache.arrow.memory.RootAllocator;
 import org.apache.arrow.vector.BigIntVector;
 import org.apache.arrow.vector.VectorSchemaRoot;
 import org.apache.arrow.vector.ipc.ArrowReader;
+import org.chdb.arrow.ArrowFunctions;
 import org.chdb.arrow.ArrowQuery;
 import org.chdb.arrow.ArrowSession;
 import org.chdb.arrow.RegisteredArrowSource;
@@ -171,6 +173,44 @@ the engine default. For example,
 ArrowInsertOptions.REJECT_NULL_AS_DEFAULT)`. Validate source and destination
 types before ingest.
 
+### Scalar functions on Arrow batches
+
+`ArrowFunctions.scalarFunction()` registers a Java function that SQL calls with a batch of rows
+at a time: it receives the arguments as a `VectorSchemaRoot`, one vector per declared parameter
+in order, and returns one `FieldVector` holding a value per row. Parameters and the result are
+ClickHouse type names, and the result vector may be any Arrow type chDB converts to the declared
+one. This needs chdb-core v26.11.2-rc.3 or later.
+
+```java
+try (Connection connection = DriverManager.getConnection("jdbc:chdb::memory:")) {
+    ArrowFunctions.scalarFunction()
+            .withName("add")
+            .withParameters("Int64", "Int64")
+            .withReturnType("Int64")
+            .withFunction((arguments, allocator) -> {
+                BigIntVector left = (BigIntVector) arguments.getVector(0);
+                BigIntVector right = (BigIntVector) arguments.getVector(1);
+                BigIntVector sum = new BigIntVector("sum", allocator);
+                sum.allocateNew(arguments.getRowCount());
+                for (int i = 0; i < arguments.getRowCount(); i++) {
+                    sum.set(i, left.get(i) + right.get(i));
+                }
+                sum.setValueCount(arguments.getRowCount());
+                return sum;
+            })
+            .register(connection);
+}
+```
+
+The arguments are imported through the C Data Interface without a copy and closed when the call
+returns; the result is exported the same way and then owned by chDB. The `allocator` passed in
+belongs to the registration, which closes it once chDB has released the function. A function is
+registered for the whole JVM rather than for the connection, sees no NULL argument unless
+registered `withSpecialNullHandling()`, and runs on the engine's threads, several at once, where
+it must not use chDB. chdb-jdbc's `ChdbFunctions` is the row-at-a-time form of the same API, and
+drops either kind; [the scalar function guide](../docs/scalar-functions.md) has the rules and
+the Arrow types chDB sends.
+
 ## API and ownership notes
 
 `ArrowSession.openInMemory()` opens a dedicated JDBC-managed connection to the process-wide
@@ -238,10 +278,10 @@ associated copy/allocation cost.
 
 ## Testing from source
 
-The test `ArrowSessionTest` is opt-in (`-Dchdb.arrow.it=true`) and requires a matching
-engine and JNI shim in the directory given by `-Dchdb.library.path`. The published
-`1.1.0-rc.1` platform JAR has JNI ABI 5; the older `1.0.0-rc.2` ABI 2 package is not
-interchangeable. Arrow Java 19.0.0 on classpath also requires
+The tests `ArrowSessionTest` and `ArrowFunctionsTest` are opt-in (`-Dchdb.arrow.it=true`) and
+require a matching engine and JNI shim in the directory given by `-Dchdb.library.path`. This
+source builds JNI ABI 6; the published `1.1.0-rc.1` platform JAR has ABI 5 and the older
+`1.0.0-rc.2` ABI 2, so neither is interchangeable with it. Arrow Java 19.0.0 on classpath also requires
 `--add-opens=java.base/java.nio=ALL-UNNAMED` on supported JDKs.
 
 The current source pins chDB core `26.11.2-rc.3`, a pre-release. For a macOS arm64

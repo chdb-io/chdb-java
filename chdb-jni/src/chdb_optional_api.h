@@ -16,6 +16,14 @@
 // to degrade rather than fail the load. The required half is everything chdb_jni.cpp calls
 // directly, which the linker checks at build time and the loader re-checks at startup.
 //
+// The scalar function ABI is optional for the same reason, and newer than both:
+//
+//   chdb_create_scalar_function  since v26.11.2-rc.3  registers a host function for SQL
+//   chdb_drop_scalar_function    since v26.11.2-rc.3  unregisters it
+//
+// Without them everything else keeps working and registering a function fails with a message
+// naming the release that has them.
+//
 // Resolution uses RTLD_DEFAULT rather than a dlopen handle. By the time any of this runs
 // the Java loader has already System.load()-ed libchdb into the process, so its symbols
 // are in the global namespace and there is no second handle to keep in sync.
@@ -55,6 +63,38 @@ enum QueryClass : uint32_t
     kQueryUnknown = 4,
 };
 
+// Mirrors chdb_scalar_function_options, for the reason QueryAnalysisV1 mirrors its struct: it is
+// versioned by its first field, so an engine newer than this definition reads only the fields it
+// has room for. The Arrow handles in the callback are passed as plain pointers to the C Data
+// structs in arrow_c_abi.h.
+struct ScalarFunctionOptionsV1
+{
+    size_t struct_size;
+    const char * const * argument_types;
+    size_t argument_count;
+    const char * return_type;
+    uint32_t flags;
+    int (*callback)(
+        void * user_data,
+        void * argument_schema,
+        void * arguments,
+        void * result_schema,
+        void * result,
+        char * error,
+        size_t error_size);
+    void * user_data;
+    void (*destroy)(void * user_data);
+};
+
+// chdb_scalar_function_flag values, as of v26.11.2-rc.3. Kept in sync with the flag constants in
+// ScalarFunctionCallback on the Java side.
+enum ScalarFunctionFlag : uint32_t
+{
+    kScalarFunctionVolatile = 1u << 0,
+    kScalarFunctionSpecialNullHandling = 1u << 1,
+    kScalarFunctionBinaryStrings = 1u << 2,
+};
+
 struct OptionalApi
 {
     chdb_state (*classify_query_n)(
@@ -67,6 +107,12 @@ struct OptionalApi
         = nullptr;
 
     chdb_state (*shutdown)() = nullptr;
+
+    chdb_result * (*create_scalar_function)(
+        chdb_connection conn, const char * name, const ScalarFunctionOptionsV1 * options)
+        = nullptr;
+
+    chdb_result * (*drop_scalar_function)(chdb_connection conn, const char * name) = nullptr;
 };
 
 // Resolved once, on first use. Safe to call from any thread.
