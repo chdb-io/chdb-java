@@ -25,6 +25,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -225,5 +226,200 @@ class ArrowEncoderTest {
         ScalarFunctionException e = assertThrows(ScalarFunctionException.class,
                 () -> encode("Tuple(a Int64, b String)", (Object) new Object[] {1L}));
         assertTrue(e.getMessage().contains("1 elements"), e.getMessage());
+    }
+
+    private static int[] offsets(ArrowColumn column) {
+        ByteBuffer buffer = buffer(column, 1);
+        int[] out = new int[column.length + 1];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = buffer.getInt(i * 4);
+        }
+        return out;
+    }
+
+    /**
+     * Checks a column and its children against the C Data layout of its format. The shim copies
+     * what it is given without looking inside, so an offset past the data would be read by chDB.
+     */
+    private static void checkLayout(ArrowColumn column) {
+        String format = column.format;
+        int rows = column.length;
+        int buffers = format.equals("+s") ? 1 : format.equals("u") || format.equals("z") ? 3 : 2;
+        assertEquals(buffers, column.buffers.length, format + " buffers");
+        if (column.nullCount == 0) {
+            assertNull(column.buffers[0], format + ": no NULLs, no validity bitmap");
+            assertFalse(column.nullable, format);
+        } else {
+            assertEquals((rows + 7) / 8, column.buffers[0].length, format + " validity bytes");
+            assertTrue(column.nullable, format);
+        }
+        switch (format) {
+            case "u":
+            case "z":
+            case "+l":
+            case "+m": {
+                int[] offsets = offsets(column);
+                assertEquals(0, offsets[0], format + " starts at 0");
+                for (int i = 0; i < rows; i++) {
+                    assertTrue(offsets[i] <= offsets[i + 1], format + " offsets never decrease");
+                }
+                int end = format.startsWith("+") ? column.children[0].length : column.buffers[2].length;
+                assertEquals(end, offsets[rows], format + " ends where its values do");
+                break;
+            }
+            case "b":
+                assertEquals((rows + 7) / 8, column.buffers[1].length, "bit-packed values");
+                break;
+            case "+s":
+                break;
+            default:
+                int width = format.equals("tdD") ? 4 : 8;
+                assertEquals(rows * width, column.buffers[1].length, format + " values");
+        }
+        for (ArrowColumn child : column.children) {
+            if (format.equals("+s")) {
+                assertEquals(rows, child.length, "a struct's fields have its length");
+            }
+            checkLayout(child);
+        }
+    }
+
+    @Test
+    @DisplayName("every encoder lays its buffers out as C Data does, for a batch of no rows as for one with NULLs")
+    void bufferLayout() throws Exception {
+        Map<String, Long> map = Collections.singletonMap("k", 1L);
+        Object[][] samples = {
+            {"Bool", true}, {"Int64", 1L}, {"UInt64", BigInteger.ONE.shiftLeft(64).subtract(BigInteger.ONE)},
+            {"Float64", 1.5}, {"String", "héllo"}, {"String", new byte[] {1, 2}}, {"Date", LocalDate.of(2024, 1, 2)},
+            {"DateTime64(3)", Instant.EPOCH}, {"Decimal(10, 2)", BigDecimal.ONE}, {"UUID", UUID.randomUUID()},
+            {"IPv6", InetAddress.getByName("::1")}, {"Array(Nullable(Int64))", Arrays.asList(1L, null)},
+            {"Map(String, Nullable(Int64))", map}, {"Tuple(a Int64, b Array(String))", new Object[] {1L, Arrays.asList("x")}},
+        };
+        for (Object[] sample : samples) {
+            String type = (String) sample[0];
+            ArrowColumn empty = encode(type);
+            assertEquals(0, empty.length, type);
+            checkLayout(empty);
+            ArrowColumn some = encode(type, sample[1], null, sample[1]);
+            assertEquals(3, some.length, type);
+            assertEquals(1, some.nullCount, type);
+            checkLayout(some);
+        }
+    }
+
+    @Test
+    @DisplayName("integers stay exact at the 64-bit limits, and a BigInteger one past them goes as text, not wrapped")
+    void integerLimits() {
+        ArrowColumn column = encode("Int64", Long.MIN_VALUE, Long.MAX_VALUE, Byte.MIN_VALUE, Short.MAX_VALUE,
+                Integer.MIN_VALUE, BigInteger.valueOf(Long.MIN_VALUE), BigInteger.valueOf(Long.MAX_VALUE));
+        assertEquals("l", column.format);
+        long[] expected = {Long.MIN_VALUE, Long.MAX_VALUE, -128, 32767, Integer.MIN_VALUE, Long.MIN_VALUE, Long.MAX_VALUE};
+        ByteBuffer data = buffer(column, 1);
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals(expected[i], data.getLong(i * 8), "row " + i);
+        }
+
+        // One past either end needs 65 bits, where longValue() would wrap.
+        BigInteger above = BigInteger.ONE.shiftLeft(63);
+        BigInteger below = above.negate().subtract(BigInteger.ONE);
+        assertEquals(Arrays.asList("9223372036854775808", "-9223372036854775809", "5"), texts(encode("Int128", above, below, 5L)));
+        // A negative value for an unsigned type is sent as it is, for chDB's range check to refuse.
+        assertEquals(-1L, buffer(encode("UInt64", -1L), 1).getLong(0));
+    }
+
+    @Test
+    @DisplayName("a decimal goes in plain notation with its scale, a float as its shortest decimal, NaN as text")
+    void decimalText() {
+        assertEquals(Arrays.asList("120000", "1.50", "-0.000001", "12345678901234567890123456789012345678"),
+                texts(encode("Decimal(38, 2)", new BigDecimal("1.2E+5"), new BigDecimal("1.50"), new BigDecimal("-1E-6"),
+                        new BigInteger("12345678901234567890123456789012345678"))));
+        // 0.1, not 0.1000000000000000055511151231257827: the decimal a double prints as.
+        assertEquals(Arrays.asList("0.1", "0.10000000149011612", "NaN", "-Infinity"),
+                texts(encode("Decimal(10, 2)", 0.1, 0.1f, Double.NaN, Float.NEGATIVE_INFINITY)));
+    }
+
+    @Test
+    @DisplayName("text goes as valid UTF-8 whatever the String holds, and bytes go exactly")
+    void stringBytes() {
+        // Java's encoder replaces an unpaired surrogate, so a utf8 column never carries invalid UTF-8.
+        assertArrayEquals("a?b😀".getBytes(StandardCharsets.UTF_8), encode("String", "a\uD800b", "😀").buffers[2]);
+        ArrowColumn bytes = encode("FixedString(2)", new byte[] {(byte) 0xff, 0}, "é");
+        assertEquals("z", bytes.format);
+        assertArrayEquals(new byte[] {(byte) 0xff, 0, (byte) 0xc3, (byte) 0xa9}, bytes.buffers[2]);
+    }
+
+    @Test
+    @DisplayName("an instant encodes the same from any zone, and a date does not depend on the JVM's zone")
+    void temporalAcrossZones() {
+        Instant instant = Instant.parse("2024-03-10T07:30:00.123456789Z");
+        long nanos = buffer(encode("DateTime64(9)", instant), 1).getLong(0);
+        assertEquals(1710055800123456789L, nanos);
+        TimeZone saved = TimeZone.getDefault();
+        try {
+            for (String zone : new String[] {"Pacific/Kiritimati", "America/St_Johns", "Pacific/Pago_Pago"}) {
+                TimeZone.setDefault(TimeZone.getTimeZone(zone));
+                ZonedDateTime local = instant.atZone(ZoneId.of(zone));
+                assertEquals(nanos, buffer(encode("DateTime64(9)", local), 1).getLong(0), zone);
+                assertEquals(nanos, buffer(encode("DateTime64(9)", local.toOffsetDateTime()), 1).getLong(0), zone);
+                assertEquals(-1, buffer(encode("Date", LocalDate.of(1969, 12, 31)), 1).getInt(0), zone);
+            }
+        } finally {
+            TimeZone.setDefault(saved);
+        }
+        // Date32's last day, and a date no date type holds.
+        assertEquals(120529, buffer(encode("Date32", LocalDate.of(2299, 12, 31)), 1).getInt(0));
+        ScalarFunctionException e = assertThrows(ScalarFunctionException.class, () -> encode("Date32", LocalDate.MAX));
+        assertTrue(e.getMessage().contains("no date type holds"), e.getMessage());
+        // Microseconds before the epoch are cut toward the past too.
+        assertEquals(-1L, buffer(encode("DateTime64(6)", Instant.parse("1969-12-31T23:59:59.9999995Z")), 1).getLong(0));
+    }
+
+    @Test
+    @DisplayName("containers nest, and a NULL row is not an empty one")
+    void nestedContainers() {
+        // Array(Array(Int64)): [[1, 2], []], NULL, []
+        ArrowColumn outer = encode("Array(Array(Int64))",
+                Arrays.asList(Arrays.asList(1L, 2L), Collections.emptyList()), null, Collections.emptyList());
+        assertArrayEquals(new int[] {0, 2, 2, 2}, offsets(outer));
+        assertTrue(outer.isNull(1));
+        assertFalse(outer.isNull(2), "an empty array is not NULL");
+        ArrowColumn inner = outer.children[0];
+        assertEquals("+l", inner.format);
+        assertArrayEquals(new int[] {0, 2, 2}, offsets(inner));
+        assertEquals(2L, buffer(inner.children[0], 1).getLong(8));
+
+        ArrowColumn tuples = encode("Array(Tuple(Int64, String))", Collections.singletonList(new Object[] {7L, "x"}));
+        assertEquals("+s", tuples.children[0].format);
+        assertEquals(Collections.singletonList("x"), texts(tuples.children[0].children[1]));
+
+        Map<String, List<Long>> map = new LinkedHashMap<>();
+        map.put("k", Arrays.asList(1L, 2L));
+        map.put("j", Collections.emptyList());
+        ArrowColumn values = encode("Map(String, Array(Int64))", map).children[0].children[1];
+        assertEquals("+l", values.format);
+        assertArrayEquals(new int[] {0, 2, 2}, offsets(values));
+
+        // An element of bytes makes the whole element column binary.
+        assertEquals("z", encode("Array(String)", Arrays.asList("a", new byte[] {1})).children[0].format);
+    }
+
+    @Test
+    @DisplayName("a result of the wrong Java type fails the batch, at any depth, naming the type it was for")
+    void wrongTypes() throws Exception {
+        Object[][] cases = {
+            {"Map(String, Int64)", Collections.singletonList("k"), "a Map"},
+            {"Tuple(Int64)", "x", "an Object[] or a List"},
+            {"IPv4", 16909060, "an InetAddress or a String"},
+            {"Bool", "true", "a Boolean"},
+            // The java.sql types JDBC code tends to have to hand are not taken for granted.
+            {"Date", java.sql.Date.valueOf("2024-01-02"), "a LocalDate"},
+            {"DateTime", java.sql.Timestamp.from(Instant.EPOCH), "an Instant, OffsetDateTime or ZonedDateTime"},
+            {"Array(Array(Int64))", Collections.singletonList(Collections.singletonList("1")), "for a Int64 result"},
+            {"Map(String, Int64)", Collections.singletonMap(1, 1L), "for a String result"},
+        };
+        for (Object[] c : cases) {
+            ScalarFunctionException e = assertThrows(ScalarFunctionException.class, () -> encode((String) c[0], c[1]), (String) c[0]);
+            assertTrue(e.getMessage().contains((String) c[2]), c[0] + ": " + e.getMessage());
+        }
     }
 }

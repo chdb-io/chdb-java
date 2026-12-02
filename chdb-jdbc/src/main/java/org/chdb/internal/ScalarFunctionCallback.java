@@ -58,11 +58,19 @@ public abstract class ScalarFunctionCallback {
      * @throws ChdbNativeException carrying chDB's error if the registration is refused
      */
     public final void register(long connection, byte[] name, byte[][] argumentTypes, byte[] returnType, int flags) {
-        // Counted first: once chDB has it, a drop by name on another thread can destroy it
-        // before the call below even returns.
+        handOver(() -> ChdbNative.createScalarFunction(connection, name, argumentTypes, returnType, flags, this));
+    }
+
+    /**
+     * Runs {@code registration}, which hands this object to chDB, with it counted as live. Counted
+     * first: once chDB has it, a drop by name on another thread can destroy it before the
+     * registration even returns. Uncounted again if the registration throws, since chDB then never
+     * had it.
+     */
+    final void handOver(Runnable registration) {
         LIVE.incrementAndGet();
         try {
-            ChdbNative.createScalarFunction(connection, name, argumentTypes, returnType, flags, this);
+            registration.run();
         } catch (RuntimeException | Error e) {
             LIVE.decrementAndGet();
             throw e;

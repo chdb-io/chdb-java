@@ -6,6 +6,8 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -229,7 +231,8 @@ public final class ArrowDecoder {
     /** UUID, IPv6 and FixedString(N) all arrive as N bytes of fixed-size binary. */
     private static Reader fixedBinary(ArrowColumn column, ClickHouseType.Kind kind, boolean binaryStrings) {
         int width = Integer.parseInt(column.format.substring(2));
-        byte[] data = column.buffers[1];
+        // An array of no rows may leave its buffer out, which the UUID reader below would wrap.
+        byte[] data = column.buffers[1] == null ? new byte[0] : column.buffers[1];
         int offset = column.offset;
         Reader bytes = row -> Arrays.copyOfRange(data, (offset + row) * width, (offset + row + 1) * width);
         if (width == 16 && (kind == ClickHouseType.Kind.UUID || "arrow.uuid".equals(column.extension))) {
@@ -241,7 +244,18 @@ public final class ArrowDecoder {
             return row -> address((byte[]) bytes.read(row));
         }
         if (kind == ClickHouseType.Kind.FIXED_STRING && !binaryStrings) {
-            return row -> new String((byte[]) bytes.read(row), StandardCharsets.UTF_8);
+            // chDB fails a query whose String argument is not valid UTF-8, but sends a FixedString
+            // as raw bytes, so this checks it: decoding leniently would hand the function
+            // replacement characters instead of the value.
+            CharsetDecoder utf8 = StandardCharsets.UTF_8.newDecoder();
+            return row -> {
+                try {
+                    return utf8.decode(ByteBuffer.wrap((byte[]) bytes.read(row))).toString();
+                } catch (CharacterCodingException e) {
+                    throw new ScalarFunctionException("a FixedString argument is not valid UTF-8; register the function"
+                            + " withBinaryStrings() to receive it as byte[]");
+                }
+            };
         }
         return bytes;
     }

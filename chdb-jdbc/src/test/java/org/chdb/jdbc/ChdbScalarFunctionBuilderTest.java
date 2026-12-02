@@ -8,6 +8,7 @@ import java.lang.reflect.Proxy;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
+import org.chdb.internal.ScalarFunctionCallback;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +79,32 @@ class ChdbScalarFunctionBuilderTest {
     @DisplayName("registration needs a chDB connection, or one that wraps it")
     void foreignConnection() {
         SQLException e = assertThrows(SQLException.class, () -> complete().register(FOREIGN));
+        assertTrue(e.getMessage().contains("chDB connection"), e.getMessage());
+        // Named, with unwrap's own refusal kept as the cause.
+        assertTrue(e.getMessage().contains(FOREIGN.getClass().getName()), e.getMessage());
+        assertEquals("HY000", e.getSQLState());
+        assertEquals("not a wrapper", e.getCause().getMessage());
+        assertThrows(NullPointerException.class, () -> complete().register(null));
+    }
+
+    @Test
+    @DisplayName("each option sets its own flag bit, once however often it is asked for")
+    void flags() {
+        assertEquals(0, complete().flags());
+        assertEquals(ScalarFunctionCallback.VOLATILE, complete().withVolatile().flags());
+        assertEquals(ScalarFunctionCallback.SPECIAL_NULL_HANDLING, complete().withSpecialNullHandling().flags());
+        assertEquals(ScalarFunctionCallback.BINARY_STRINGS, complete().withBinaryStrings().withBinaryStrings().flags());
+        assertEquals(ScalarFunctionCallback.VOLATILE | ScalarFunctionCallback.SPECIAL_NULL_HANDLING
+                        | ScalarFunctionCallback.BINARY_STRINGS,
+                complete().withBinaryStrings().withVolatile().withSpecialNullHandling().flags());
+    }
+
+    @Test
+    @DisplayName("a type name the driver cannot parse is left to chDB to refuse, not refused here")
+    void unparseableTypeName() {
+        // Past the builder's own checks: what stops it is the connection, where chDB would be asked.
+        SQLException e = assertThrows(SQLException.class, () -> ChdbFunctions.scalarFunction().withName("f")
+                .withParameter("Array(").withReturnType("Map(String,").withRowFunction(args -> null).register(FOREIGN));
         assertTrue(e.getMessage().contains("chDB connection"), e.getMessage());
     }
 }

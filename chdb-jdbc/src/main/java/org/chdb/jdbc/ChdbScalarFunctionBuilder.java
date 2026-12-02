@@ -175,6 +175,11 @@ public final class ChdbScalarFunctionBuilder {
         return this;
     }
 
+    /** The {@code ScalarFunctionCallback} flag bits declared so far. For tests. */
+    int flags() {
+        return flags;
+    }
+
     private static String typeName(String clickHouseType) {
         Objects.requireNonNull(clickHouseType, "clickHouseType");
         if (clickHouseType.trim().isEmpty()) {

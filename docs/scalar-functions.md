@@ -168,9 +168,9 @@ again under its name.
 
 ## Binary strings
 
-A `String` argument arrives as a Java `String`, so text that is not valid UTF-8 fails the query.
-`withBinaryStrings()` passes `String` and `FixedString` arguments as `byte[]` instead, nested ones
-included, for binary data:
+A `String` or `FixedString` argument arrives as a Java `String`, so text that is not valid UTF-8
+fails the query. `withBinaryStrings()` passes `String` and `FixedString` arguments as `byte[]`
+instead, nested ones included, for binary data:
 
 ```java
 ChdbFunctions.scalarFunction()

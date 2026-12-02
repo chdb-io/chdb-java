@@ -52,11 +52,8 @@ import org.chdb.internal.UnsupportedPlatformException;
  */
 public final class ChdbFunctions {
 
-    /**
-     * The registrations made through this class, by name. Lets a {@link RegisteredFunction} drop
-     * only the registration it came from, never a later one that reused the name.
-     */
-    private static final Map<String, RegisteredFunction> REGISTERED = new HashMap<>();
+    /** The registrations made through this class, dropped through chDB. */
+    private static final Registry REGISTRY = new Registry(ChdbFunctions::drop);
 
     private ChdbFunctions() {
     }
@@ -95,12 +92,7 @@ public final class ChdbFunctions {
         Objects.requireNonNull(name, "name");
         refuseInsideAFunction();
         requireSupport();
-        synchronized (REGISTERED) {
-            // Forgotten even if chDB refuses: the only refusal left is that the name is not
-            // registered, and then there is nothing a handle could drop either.
-            REGISTERED.remove(name);
-            drop(name);
-        }
+        REGISTRY.dropByName(name);
     }
 
     /**
@@ -114,12 +106,8 @@ public final class ChdbFunctions {
             String returnType,
             int flags,
             ScalarFunctionCallback callback) {
-        synchronized (REGISTERED) {
-            callback.register(connection, Utf8.encode(name), Utf8.encodeAll(argumentTypes), Utf8.encode(returnType), flags);
-            RegisteredFunction registered = new RegisteredFunction(name);
-            REGISTERED.put(name, registered);
-            return registered;
-        }
+        return REGISTRY.add(name, () -> callback.register(
+                connection, Utf8.encode(name), Utf8.encodeAll(argumentTypes), Utf8.encode(returnType), flags));
     }
 
     /** Refuses before anything else when the engine lacks the ABI, with the release that has it. */
@@ -153,13 +141,61 @@ public final class ChdbFunctions {
     }
 
     /**
+     * The registrations made through this class, by name. Lets a {@link RegisteredFunction} drop
+     * only the registration it came from, never a later one that reused the name. Each operation
+     * holds the monitor across chDB's call and the bookkeeping, so the two cannot disagree.
+     */
+    static final class Registry {
+
+        /** Unregisters a name: chDB's drop, in the driver. */
+        @FunctionalInterface
+        interface Drop {
+            void drop(String name) throws SQLException;
+        }
+
+        private final Map<String, RegisteredFunction> byName = new HashMap<>();
+        private final Drop drop;
+
+        Registry(Drop drop) {
+            this.drop = drop;
+        }
+
+        /** Runs {@code registration} and, unless it throws, records a handle for {@code name}. */
+        synchronized RegisteredFunction add(String name, Runnable registration) {
+            registration.run();
+            RegisteredFunction handle = new RegisteredFunction(this, name);
+            byName.put(name, handle);
+            return handle;
+        }
+
+        /** Drops {@code name}, whichever handle it belongs to. */
+        synchronized void dropByName(String name) throws SQLException {
+            // Forgotten even if chDB refuses: the only refusal left is that the name is not
+            // registered, and then there is nothing a handle could drop either.
+            byName.remove(name);
+            drop.drop(name);
+        }
+
+        /** Drops the handle's name if the handle still holds it, and otherwise does nothing. */
+        synchronized void close(RegisteredFunction handle) throws SQLException {
+            if (byName.get(handle.name) != handle) {
+                return;
+            }
+            byName.remove(handle.name);
+            drop.drop(handle.name);
+        }
+    }
+
+    /**
      * A function registered through {@link ChdbScalarFunctionBuilder#register} or chdb-arrow's
      * {@code ArrowScalarFunctionBuilder}. Closing it drops the function.
      */
     public static final class RegisteredFunction implements AutoCloseable {
+        private final Registry registry;
         private final String name;
 
-        private RegisteredFunction(String name) {
+        private RegisteredFunction(Registry registry, String name) {
+            this.registry = registry;
             this.name = name;
         }
 
@@ -178,13 +214,7 @@ public final class ChdbFunctions {
         @Override
         public void close() throws SQLException {
             refuseInsideAFunction();
-            synchronized (REGISTERED) {
-                if (REGISTERED.get(name) != this) {
-                    return;
-                }
-                REGISTERED.remove(name);
-                drop(name);
-            }
+            registry.close(this);
         }
     }
 }

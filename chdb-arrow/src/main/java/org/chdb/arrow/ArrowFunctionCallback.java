@@ -53,8 +53,9 @@ final class ArrowFunctionCallback extends ScalarFunctionCallback {
 
     @Override
     protected void release() {
-        // Throws if a function kept a buffer past its call -- a transferred argument it never
-        // closed -- and the allocator then stays open with it rather than freeing memory in use.
+        // Throws if a function still holds a buffer from it -- an argument it transferred and never
+        // closed -- and frees nothing that is in use. destroyed() swallows the exception: chDB has
+        // let go of the function by then, and there is nobody left to tell.
         allocator.close();
     }
 }

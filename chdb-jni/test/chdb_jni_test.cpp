@@ -439,6 +439,24 @@ void testArrowExtensionName()
     put("arrow.uuid");
     check(arrowExtensionName(metadata.data()) == "arrow.uuid", "reads the extension name");
     check(arrowExtensionName(nullptr).empty(), "no metadata, no extension");
+
+    // Only the whole key counts: neither a longer key that starts with it nor a shorter one.
+    std::string near;
+    auto putNear = [&near](const std::string & text)
+    {
+        const int32_t length = static_cast<int32_t>(text.size());
+        near.append(reinterpret_cast<const char *>(&length), sizeof(length));
+        near += text;
+    };
+    near.append(reinterpret_cast<const char *>(&count), sizeof(count));
+    putNear("ARROW:extension:names");
+    putNear("x");
+    putNear("ARROW:extension:nam");
+    putNear("y");
+    check(arrowExtensionName(near.data()).empty(), "a key is matched whole");
+
+    const int32_t none = 0;
+    check(arrowExtensionName(reinterpret_cast<const char *>(&none)).empty(), "metadata with no entries");
 }
 
 ArrowOwnedArray ownedInt64(std::vector<int64_t> values)
@@ -449,7 +467,9 @@ ArrowOwnedArray ownedInt64(std::vector<int64_t> values)
     array.buffers.resize(2);
     array.buffers[1].present = true;
     array.buffers[1].bytes.resize(values.size() * sizeof(int64_t));
-    std::memcpy(array.buffers[1].bytes.data(), values.data(), array.buffers[1].bytes.size());
+    // An empty vector's data() may be null, and memcpy from null is undefined even for no bytes.
+    if (!values.empty())
+        std::memcpy(array.buffers[1].bytes.data(), values.data(), array.buffers[1].bytes.size());
     return array;
 }
 
@@ -574,15 +594,186 @@ void testWriteErrorMessage()
     writeErrorMessage("much too long", buffer, sizeof(buffer));
     check(std::strcmp(buffer, "much to") == 0, "a long one is cut to size - 1 bytes");
 
-    // "aaaaaé" is 7 bytes, the last two one character: cut at 7 bytes it would end in half of it.
+    // Cut at 7 bytes, "aaaaaa\xc3\xa9!" would end in the first half of the e-acute.
     std::memset(buffer, 'x', sizeof(buffer));
     writeErrorMessage("aaaaaa\xc3\xa9!", buffer, sizeof(buffer));
     check(std::strcmp(buffer, "aaaaaa") == 0, "the cut does not split a UTF-8 character");
+
+    // The same at the other character widths: three bytes (the euro sign) and four (an emoji).
+    writeErrorMessage("abcdef\xe2\x82\xac", buffer, sizeof(buffer));
+    check(std::strcmp(buffer, "abcdef") == 0, "a three-byte character is not split");
+    writeErrorMessage("abcde\xf0\x9f\x98\x80", buffer, sizeof(buffer));
+    check(std::strcmp(buffer, "abcde") == 0, "a four-byte character is not split");
+    writeErrorMessage("abc\xf0\x9f\x98\x80", buffer, sizeof(buffer));
+    check(std::strcmp(buffer, "abc\xf0\x9f\x98\x80") == 0, "a character that fits is kept whole");
+
+    // Exactly size - 1 bytes fit; one more is cut.
+    writeErrorMessage("1234567", buffer, sizeof(buffer));
+    check(std::strcmp(buffer, "1234567") == 0, "size - 1 bytes fit");
+    writeErrorMessage("12345678", buffer, sizeof(buffer));
+    check(std::strcmp(buffer, "1234567") == 0, "size bytes do not");
+
+    char two[2] = {'x', 'x'};
+    writeErrorMessage("\xc3\xa9", two, sizeof(two));
+    check(two[0] == '\0', "no room for a whole character leaves the message empty, not half of one");
 
     char one[1] = {'x'};
     writeErrorMessage("anything", one, sizeof(one));
     check(one[0] == '\0', "a one-byte buffer gets the terminator");
     writeErrorMessage("anything", nullptr, 0);
+}
+
+void testArrowLayoutEdges()
+{
+    std::string error;
+    const uint8_t bits[4] = {0xff, 0xff, 0xff, 0xff};
+    const int64_t longs[8] = {0};
+
+    // The rest of the fixed widths: half floats, times, dates in milliseconds, durations, intervals,
+    // a timestamp without a zone, and decimals whose width is named.
+    const std::pair<const char *, int64_t> widths[] = {
+        {"e", 2}, {"tts", 4}, {"ttm", 4}, {"ttu", 8}, {"ttn", 8}, {"tdm", 8}, {"tDs", 8}, {"tDn", 8},
+        {"tiM", 4}, {"tiD", 8}, {"tin", 16}, {"tsu:", 8}, {"d:9,2,32", 4}, {"d:18,2,64", 8}, {"d:38,10,128", 16}};
+    for (const auto & width : widths)
+    {
+        TestArray test(width.first, 2, 1, {nullptr, longs});
+        auto extents = extentsOf(test, error);
+        check(extents.size() == 2 && extents[1].size == static_cast<size_t>(3 * width.second),
+              std::string("offset plus length slots of ") + width.first);
+    }
+    // A bitmap of exactly eight slots is one byte, not two.
+    {
+        TestArray test("b", 8, 0, {bits, bits});
+        auto extents = extentsOf(test, error);
+        check(extents.size() == 2 && extents[0].size == 1 && extents[1].size == 1, "eight bits are one byte");
+    }
+    // The null type has no buffers at all.
+    {
+        TestArray test("n", 5, 0, {});
+        check(extentsOf(test, error).empty() && error.empty(), "a null array has no buffers");
+    }
+    // 64-bit offsets, for a large list and, with an offset, for large text.
+    {
+        const int64_t offsets[] = {0, 1, 4, 6};
+        TestArray list("+L", 2, 1, {nullptr, offsets});
+        auto extents = extentsOf(list, error);
+        check(extents.size() == 2 && extents[1].size == 4 * 8, "large list offsets");
+        TestArray text("U", 2, 1, {nullptr, offsets, "abcdef"});
+        extents = extentsOf(text, error);
+        check(extents.size() == 3 && extents[1].size == 4 * 8 && extents[2].size == 6, "large text ends at its last offset");
+    }
+    // A fixed-size list has a bitmap and no offsets; its child carries the values.
+    {
+        TestArray test("+w:3", 4, 0, {bits});
+        auto extents = extentsOf(test, error);
+        check(extents.size() == 1 && extents[0].size == 1, "fixed-size list");
+    }
+    const char * refused[] = {"+w:0", "w:0", "d:0,2", "tsx:UTC", "ts", "tDx", "tiX", "d:10"};
+    for (const char * format : refused)
+    {
+        TestArray test(format, 1, 0, {nullptr, longs});
+        check(extentsOf(test, error).empty() && !error.empty(), std::string("refuses ") + format);
+    }
+    {
+        TestArray test("l", int64_t{1} << 41, 0, {nullptr, longs});
+        check(extentsOf(test, error).empty() && !error.empty(), "refuses a length no batch has");
+    }
+
+    // Exports. A batch of no rows: an empty data buffer may be exported as a null pointer, which
+    // C Data allows for a buffer of zero bytes, and still releases cleanly.
+    {
+        ArrowOwnedArray empty;
+        empty.format = "u";
+        empty.buffers.resize(3);
+        empty.buffers[1].present = true;
+        empty.buffers[1].bytes.assign(sizeof(int32_t), 0);
+        empty.buffers[2].present = true;
+        ArrowSchema schema{};
+        ArrowArray array{};
+        check(exportArrowArray(std::move(empty), &schema, &array, error), "exports no rows of text");
+        check(array.length == 0 && array.n_buffers == 3 && array.buffers[1] != nullptr, "the one offset is there");
+        schema.release(&schema);
+        array.release(&array);
+    }
+    // A list of tuples: "item", then the fields by position; and a fixed-size list's child.
+    {
+        ArrowOwnedArray tuple;
+        tuple.format = "+s";
+        tuple.length = 2;
+        tuple.buffers.resize(1);
+        tuple.children.push_back(ownedInt64({1, 2}));
+        tuple.children.push_back(ownedInt64({3, 4}));
+        ArrowOwnedArray list;
+        list.format = "+l";
+        list.length = 1;
+        list.buffers.resize(2);
+        list.buffers[1].present = true;
+        const int32_t offsets[] = {0, 2};
+        list.buffers[1].bytes.assign(reinterpret_cast<const uint8_t *>(offsets), reinterpret_cast<const uint8_t *>(offsets) + sizeof(offsets));
+        list.children.push_back(std::move(tuple));
+        ArrowSchema schema{};
+        ArrowArray array{};
+        check(exportArrowArray(std::move(list), &schema, &array, error), "exports a list of tuples");
+        const ArrowSchema * item = schema.children[0];
+        check(std::strcmp(item->name, "item") == 0 && item->n_children == 2 && std::strcmp(item->children[1]->name, "2") == 0,
+              "nested children are named at every level");
+        check(array.children[0]->children[1]->length == 2, "a nested child keeps its length");
+        schema.release(&schema);
+        array.release(&array);
+
+        ArrowOwnedArray fixed;
+        fixed.format = "+w:2";
+        fixed.length = 2;
+        fixed.offset = 1;
+        fixed.buffers.resize(1);
+        fixed.children.push_back(ownedInt64({1, 2, 3, 4, 5, 6}));
+        check(exportArrowArray(std::move(fixed), &schema, &array, error), "exports a fixed-size list");
+        check(array.n_buffers == 1 && array.offset == 1 && std::strcmp(schema.children[0]->name, "item") == 0,
+              "a fixed-size list keeps its offset and names its child");
+        schema.release(&schema);
+        array.release(&array);
+
+        ArrowOwnedArray nothing;
+        nothing.format = "+s";
+        nothing.length = 3;
+        nothing.buffers.resize(1);
+        check(exportArrowArray(std::move(nothing), &schema, &array, error), "exports a struct of no fields");
+        check(schema.n_children == 0 && schema.children == nullptr && array.length == 3, "no fields, three rows");
+        schema.release(&schema);
+        array.release(&array);
+    }
+    // What is refused leaves both structs as they were.
+    auto refusedExport = [&error](ArrowOwnedArray owned, const char * what)
+    {
+        ArrowSchema schema{};
+        ArrowArray array{};
+        const bool exported = exportArrowArray(std::move(owned), &schema, &array, error);
+        check(!exported && !error.empty() && schema.release == nullptr && array.release == nullptr,
+              std::string("refuses ") + what);
+    };
+    {
+        ArrowOwnedArray negative = ownedInt64({1});
+        negative.offset = -1;
+        refusedExport(std::move(negative), "a negative offset");
+    }
+    {
+        ArrowOwnedArray map;
+        map.format = "+m";
+        map.buffers.resize(2);
+        map.children.push_back(ownedInt64({}));
+        refusedExport(std::move(map), "a map whose child is not a struct");
+    }
+    {
+        ArrowOwnedArray entries;
+        entries.format = "+s";
+        entries.buffers.resize(1);
+        entries.children.push_back(ownedInt64({}));
+        ArrowOwnedArray map;
+        map.format = "+m";
+        map.buffers.resize(2);
+        map.children.push_back(std::move(entries));
+        refusedExport(std::move(map), "a map whose entries are not a key and a value");
+    }
 }
 
 }  // namespace
@@ -598,6 +789,7 @@ int main()
     testArrowExtensionName();
     testExportArrowArray();
     testWriteErrorMessage();
+    testArrowLayoutEdges();
 
     std::printf("\n%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

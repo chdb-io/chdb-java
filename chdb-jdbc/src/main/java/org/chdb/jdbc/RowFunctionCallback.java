@@ -32,7 +32,12 @@ final class RowFunctionCallback extends ScalarFunctionCallback {
 
     @Override
     protected void apply(long argumentSchema, long arguments, long resultSchema, long result) throws Exception {
-        ArrowColumn batch = ChdbNative.copyArrowArray(argumentSchema, arguments);
+        ArrowColumn values = compute(ChdbNative.copyArrowArray(argumentSchema, arguments));
+        ChdbNative.exportArrowArray(values, resultSchema, result);
+    }
+
+    /** Computes one batch on the heap, from the copy of its arguments to the result to export. */
+    ArrowColumn compute(ArrowColumn batch) throws Exception {
         ArrowDecoder.Reader[] readers = ArrowDecoder.readers(batch, parameters, binaryStrings);
         Object[] row = new Object[readers.length];
         Object[] results = new Object[batch.length()];
@@ -42,6 +47,6 @@ final class RowFunctionCallback extends ScalarFunctionCallback {
             }
             results[i] = function.apply(row);
         }
-        ChdbNative.exportArrowArray(this.result.encode(results), resultSchema, result);
+        return result.encode(results);
     }
 }

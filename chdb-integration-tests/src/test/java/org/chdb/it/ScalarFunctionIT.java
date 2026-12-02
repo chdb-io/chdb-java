@@ -190,9 +190,11 @@ class ScalarFunctionIT extends NativeTestBase {
         }));
         assertEquals(Arrays.asList("00FF01"), query("SELECT hex(j_reverse_bytes(unhex('01FF00')))"));
 
-        // A FixedString keeps its padding.
+        // A FixedString keeps its padding, and fails like a String when it is not valid UTF-8:
+        // chDB passes its bytes unchecked, so the driver checks them.
         register(function("j_length", "UInt64", "FixedString(4)").withFunction((String s) -> (long) s.length()));
         assertEquals(Arrays.asList("4"), query("SELECT j_length(toFixedString('ab', 4))"));
+        assertContains("a FixedString argument is not valid UTF-8", failure("SELECT j_length(toFixedString(unhex('FFFE'), 4))"));
     }
 
     @Test
