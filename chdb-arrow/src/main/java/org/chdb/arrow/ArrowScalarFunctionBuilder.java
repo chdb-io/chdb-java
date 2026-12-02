@@ -86,8 +86,8 @@ public final class ArrowScalarFunctionBuilder {
         return this;
     }
 
-    /** The function. */
-    public ArrowScalarFunctionBuilder withFunction(ArrowScalarFunction function) {
+    /** The function, called once per batch: {@code withVectorizedFunction} in duckdb-java. */
+    public ArrowScalarFunctionBuilder withVectorizedFunction(ArrowScalarFunction function) {
         this.function = Objects.requireNonNull(function, "function");
         return this;
     }
@@ -105,7 +105,7 @@ public final class ArrowScalarFunctionBuilder {
         Objects.requireNonNull(connection, "connection");
         if (name == null || returnType == null || function == null) {
             throw new IllegalStateException(
-                    "a scalar function needs withName, withReturnType and withFunction before register");
+                    "a scalar function needs withName, withReturnType and withVectorizedFunction before register");
         }
         ChdbConnection chdb;
         try {

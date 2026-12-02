@@ -187,7 +187,7 @@ try (Connection connection = DriverManager.getConnection("jdbc:chdb::memory:")) 
             .withName("add")
             .withParameters("Int64", "Int64")
             .withReturnType("Int64")
-            .withFunction((arguments, allocator) -> {
+            .withVectorizedFunction((arguments, allocator) -> {
                 BigIntVector left = (BigIntVector) arguments.getVector(0);
                 BigIntVector right = (BigIntVector) arguments.getVector(1);
                 BigIntVector sum = new BigIntVector("sum", allocator);

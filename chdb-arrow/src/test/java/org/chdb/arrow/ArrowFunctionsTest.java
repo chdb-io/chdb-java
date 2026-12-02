@@ -98,7 +98,7 @@ class ArrowFunctionsTest {
     @Test
     void addsBatchesAcrossTheEngineThreads() throws SQLException {
         AtomicInteger batches = new AtomicInteger();
-        register(function("a_add", "Int64", "Int64", "Int64").withFunction((arguments, allocator) -> {
+        register(function("a_add", "Int64", "Int64", "Int64").withVectorizedFunction((arguments, allocator) -> {
             batches.incrementAndGet();
             BigIntVector left = (BigIntVector) arguments.getVector(0);
             BigIntVector right = (BigIntVector) arguments.getVector(1);
@@ -123,8 +123,8 @@ class ArrowFunctionsTest {
             }
             return out;
         };
-        register(function("a_next", "Int64").withFunction(next));
-        register(function("a_next_volatile", "Int64").withVolatile().withFunction(next));
+        register(function("a_next", "Int64").withVectorizedFunction(next));
+        register(function("a_next_volatile", "Int64").withVolatile().withVectorizedFunction(next));
         assertEquals(Arrays.asList("1"), query("SELECT count(DISTINCT a_next()) FROM numbers(5)"));
         assertEquals(Arrays.asList("5"), query("SELECT count(DISTINCT a_next_volatile()) FROM numbers(5)"));
     }
@@ -132,14 +132,14 @@ class ArrowFunctionsTest {
     @Test
     void stringsBinaryStringsAndReturningAnArgument() throws SQLException {
         AtomicReference<Class<?>> argument = new AtomicReference<>();
-        register(function("a_echo", "String", "String").withFunction((arguments, allocator) -> {
+        register(function("a_echo", "String", "String").withVectorizedFunction((arguments, allocator) -> {
             argument.set(arguments.getVector(0).getClass());
             return (FieldVector) arguments.getVector(0);
         }));
         assertEquals(Arrays.asList("0", "héllo"), query("SELECT a_echo(arrayJoin(['0', 'héllo']))"));
         assertEquals(VarCharVector.class, argument.get());
 
-        register(function("a_byte_length", "UInt64", "String").withBinaryStrings().withFunction((arguments, allocator) -> {
+        register(function("a_byte_length", "UInt64", "String").withBinaryStrings().withVectorizedFunction((arguments, allocator) -> {
             argument.set(arguments.getVector(0).getClass());
             VarBinaryVector bytes = (VarBinaryVector) arguments.getVector(0);
             UInt8Vector out = new UInt8Vector("out", allocator);
@@ -157,7 +157,7 @@ class ArrowFunctionsTest {
     @Test
     void nullHandling() throws SQLException {
         AtomicLong nullsSeen = new AtomicLong();
-        register(function("a_plus_one", "Int64", "Int64").withFunction((arguments, allocator) -> {
+        register(function("a_plus_one", "Int64", "Int64").withVectorizedFunction((arguments, allocator) -> {
             BigIntVector in = (BigIntVector) arguments.getVector(0);
             nullsSeen.addAndGet(in.getNullCount());
             BigIntVector out = longs(allocator, arguments.getRowCount());
@@ -170,7 +170,7 @@ class ArrowFunctionsTest {
                 query("SELECT a_plus_one(if(number % 2 = 0, NULL, toInt64(number))) FROM numbers(4)"));
         assertEquals(0, nullsSeen.get(), "a row with a NULL argument does not reach the function by default");
 
-        register(function("a_is_null", "Bool", "Int64").withSpecialNullHandling().withFunction((arguments, allocator) -> {
+        register(function("a_is_null", "Bool", "Int64").withSpecialNullHandling().withVectorizedFunction((arguments, allocator) -> {
             FieldVector in = arguments.getVector(0);
             BitVector out = new BitVector("out", allocator);
             out.allocateNew(arguments.getRowCount());
@@ -187,7 +187,7 @@ class ArrowFunctionsTest {
 
     @Test
     void nestedAndTemporalArgumentsArriveAsArrowTypes() throws SQLException {
-        register(function("a_array_sum", "Int64", "Array(Int64)").withFunction((arguments, allocator) -> {
+        register(function("a_array_sum", "Int64", "Array(Int64)").withVectorizedFunction((arguments, allocator) -> {
             ListVector lists = (ListVector) arguments.getVector(0);
             BigIntVector elements = (BigIntVector) lists.getDataVector();
             BigIntVector out = longs(allocator, arguments.getRowCount());
@@ -203,7 +203,7 @@ class ArrowFunctionsTest {
         assertEquals(Arrays.asList("6", "0"), query("SELECT a_array_sum(arrayJoin([[1, 2, 3], []]))"));
 
         AtomicReference<String> zone = new AtomicReference<>();
-        register(function("a_seconds", "Int64", "DateTime('Asia/Shanghai')", "Date").withFunction((arguments, allocator) -> {
+        register(function("a_seconds", "Int64", "DateTime('Asia/Shanghai')", "Date").withVectorizedFunction((arguments, allocator) -> {
             TimeStampSecTZVector times = (TimeStampSecTZVector) arguments.getVector(0);
             DateDayVector days = (DateDayVector) arguments.getVector(1);
             zone.set(times.getTimeZone());
@@ -221,7 +221,7 @@ class ArrowFunctionsTest {
     @Test
     void resultsConvertToTheDeclaredType() throws SQLException {
         // Any Arrow type chDB converts without loss: a float64 for Float32, text for a Decimal.
-        register(function("a_third", "Float32", "Float64").withFunction((arguments, allocator) -> {
+        register(function("a_third", "Float32", "Float64").withVectorizedFunction((arguments, allocator) -> {
             Float8Vector in = (Float8Vector) arguments.getVector(0);
             Float8Vector out = new Float8Vector("out", allocator);
             out.allocateNew(arguments.getRowCount());
@@ -232,7 +232,7 @@ class ArrowFunctionsTest {
             return out;
         }));
         assertEquals(Arrays.asList("Float32"), query("SELECT toTypeName(a_third(1))"));
-        register(function("a_price", "Decimal(10, 2)", "Int64").withFunction((arguments, allocator) -> {
+        register(function("a_price", "Decimal(10, 2)", "Int64").withVectorizedFunction((arguments, allocator) -> {
             VarCharVector out = new VarCharVector("out", allocator);
             out.allocateNew(arguments.getRowCount());
             for (int i = 0; i < arguments.getRowCount(); i++) {
@@ -246,11 +246,11 @@ class ArrowFunctionsTest {
 
     @Test
     void failuresBecomeQueryErrors() throws SQLException {
-        register(function("a_throws", "Int64", "Int64").withFunction((arguments, allocator) -> {
+        register(function("a_throws", "Int64", "Int64").withVectorizedFunction((arguments, allocator) -> {
             throw new IllegalStateException("no batches today");
         }));
-        register(function("a_null", "Int64", "Int64").withFunction((arguments, allocator) -> null));
-        register(function("a_long", "Int64", "Int64").withFunction((arguments, allocator) ->
+        register(function("a_null", "Int64", "Int64").withVectorizedFunction((arguments, allocator) -> null));
+        register(function("a_long", "Int64", "Int64").withVectorizedFunction((arguments, allocator) ->
                 longs(allocator, arguments.getRowCount() + 1)));
         SQLException thrown = assertThrows(SQLException.class, () -> query("SELECT a_throws(1)"));
         assertTrue(thrown.getMessage().contains("java.lang.IllegalStateException: no batches today"), thrown.getMessage());
@@ -263,7 +263,7 @@ class ArrowFunctionsTest {
 
     @Test
     void concurrentQueriesShareTheFunction() throws Exception {
-        register(function("a_double", "Int64", "Int64").withFunction((arguments, allocator) -> {
+        register(function("a_double", "Int64", "Int64").withVectorizedFunction((arguments, allocator) -> {
             BigIntVector in = (BigIntVector) arguments.getVector(0);
             BigIntVector out = longs(allocator, arguments.getRowCount());
             for (int i = 0; i < arguments.getRowCount(); i++) {
@@ -296,7 +296,7 @@ class ArrowFunctionsTest {
     @Test
     void theAllocatorIsEmptyOnceTheFunctionIsDropped() throws SQLException {
         AtomicReference<BufferAllocator> used = new AtomicReference<>();
-        RegisteredFunction function = function("a_length", "Int64", "String").withFunction((arguments, allocator) -> {
+        RegisteredFunction function = function("a_length", "Int64", "String").withVectorizedFunction((arguments, allocator) -> {
             used.set(allocator);
             VarCharVector in = (VarCharVector) arguments.getVector(0);
             BigIntVector out = longs(allocator, arguments.getRowCount());

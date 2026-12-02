@@ -6,7 +6,7 @@ import org.apache.arrow.vector.VectorSchemaRoot;
 
 /**
  * A scalar function computed one batch of rows at a time, with Arrow vectors. Registered with
- * {@link ArrowScalarFunctionBuilder#withFunction}.
+ * {@link ArrowScalarFunctionBuilder#withVectorizedFunction}.
  *
  * <p>chDB calls it from several of its own threads at once, so it must be safe for concurrent
  * use, and it runs inside a query, so it must not use chDB.

@@ -8,7 +8,7 @@ package org.chdb.arrow;
  *         .withName("weighted")
  *         .withParameters("Float64", "Float64")
  *         .withReturnType("Float64")
- *         .withFunction((arguments, allocator) -> {
+ *         .withVectorizedFunction((arguments, allocator) -> {
  *             Float8Vector values = (Float8Vector) arguments.getVector(0);
  *             Float8Vector weights = (Float8Vector) arguments.getVector(1);
  *             Float8Vector out = new Float8Vector("weighted", allocator);
