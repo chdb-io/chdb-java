@@ -24,7 +24,7 @@ namespace chdb_jni
 
 // Bumped only on an incompatible change to the Java <-> shim contract. Must match
 // ChdbNative.JNI_ABI_VERSION on the Java side and chdb.jni.abi.version in the poms.
-constexpr int32_t kJniAbiVersion = 5;
+constexpr int32_t kJniAbiVersion = 6;
 
 enum HandleKind : int32_t
 {
@@ -42,6 +42,8 @@ enum HandleKind : int32_t
 //
 //     chdb_jni_signals.cpp signalMutex()      (leaf, held only around chdb_connect and
 //                                              chdb_set_signal_handlers_enabled)
+//     chdb_jni.cpp arrowColumnClass() mutex   (leaf, held only around the one-time JNI
+//                                              lookups of org.chdb.internal.ArrowColumn)
 //
 // Why the stream comes first: a stream is driven by exactly one caller thread, which holds
 // its handle mutex for the length of a fetch, and that fetch needs the connection to stay

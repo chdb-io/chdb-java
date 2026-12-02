@@ -22,6 +22,9 @@ OptionalApi resolveAll()
     OptionalApi api;
     api.classify_query_n = resolve<decltype(OptionalApi::classify_query_n)>("chdb_classify_query_n");
     api.shutdown = resolve<decltype(OptionalApi::shutdown)>("chdb_shutdown");
+    api.create_scalar_function
+        = resolve<decltype(OptionalApi::create_scalar_function)>("chdb_create_scalar_function");
+    api.drop_scalar_function = resolve<decltype(OptionalApi::drop_scalar_function)>("chdb_drop_scalar_function");
     return api;
 }
 

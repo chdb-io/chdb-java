@@ -6,18 +6,23 @@
 //     nothing unwinds across the JNI boundary
 //   - keep the host JVM's signal dispositions intact (chdb_jni_signals.h)
 //   - hand Java the bytes of one result chunk, copied out before the engine's buffer goes
+//   - run Java scalar functions on the engine's threads, and keep Java exceptions out of them
 //
 // It deliberately holds no query logic. Deciding what a statement is, mapping types and
 // enforcing JDBC semantics all happen in Java, where they are testable without a build.
 
 #include <jni.h>
+#include <pthread.h>
 
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <new>
 #include <string>
 #include <vector>
 
+#include "arrow_c_abi.h"
+#include "chdb_jni_functions.h"
 #include "chdb_jni_handles.h"
 #include "chdb_jni_signals.h"
 #include "chdb_optional_api.h"
@@ -64,6 +69,25 @@ void throwOutOfMemory(JNIEnv * env, const char * what)
         return;
     env->ThrowNew(clazz, what);
     env->DeleteLocalRef(clazz);
+}
+
+// ---------------------------------------------------------------------- inside a scalar function
+
+// Whether this thread is running a scalar function's Java code. chdb.h forbids calling into chDB
+// from the callback, and the call would deadlock rather than fail: chDB can run the callback on the
+// very thread that issued the query, which holds that connection's mutex for as long as the query
+// runs, and on any other thread the call would wait for a query that is waiting for the callback.
+// So every entry point that reaches the engine refuses first.
+thread_local bool t_inside_scalar_function = false;
+
+bool refuseInsideScalarFunction(JNIEnv * env)
+{
+    if (!t_inside_scalar_function)
+        return false;
+    throwNative(env, "chDB cannot be called from inside a scalar function: the function runs in the middle of"
+                     " a query, and the call would wait for that query to finish. Work out what the function"
+                     " needs before the query, or pass it in as an argument.");
+    return true;
 }
 
 // ---------------------------------------------------------------------- handles
@@ -341,6 +365,8 @@ Java_org_chdb_internal_ChdbNative_connect(JNIEnv * env, jclass, jobjectArray arg
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 0;
         std::vector<std::string> args;
         if (!toBytesVector(env, argv, args))
             return 0;
@@ -424,6 +450,8 @@ Java_org_chdb_internal_ChdbNative_closeConnection(JNIEnv * env, jclass, jlong id
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         // Idempotent by construction: remove() returns null for an id that is already gone,
         // so a second close does nothing rather than double-freeing.
         auto base = HandleRegistry::instance().remove(id, kKindConnection);
@@ -452,6 +480,8 @@ Java_org_chdb_internal_ChdbNative_queryArrowMaterialized(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         if (stream_address == 0)
         {
             throwNative(env, "Arrow stream address is null");
@@ -510,6 +540,8 @@ Java_org_chdb_internal_ChdbNative_registerArrowStream(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         if (stream_address == 0)
         {
             throwNative(env, "Arrow stream address is null");
@@ -556,6 +588,8 @@ Java_org_chdb_internal_ChdbNative_unregisterArrowStream(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         auto connection = requireConnection(env, connection_id);
         if (!connection)
             return;
@@ -622,6 +656,8 @@ static jlong arrowStreamOpenImpl(JNIEnv * env, jlong connection_id,
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 0;
         auto connection = requireConnection(env, connection_id);
         if (!connection)
             return 0;
@@ -709,6 +745,8 @@ Java_org_chdb_internal_ChdbNative_arrowStreamFetch(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         if (out_address == 0)
         {
             throwNative(env, "Arrow output stream address is null");
@@ -753,6 +791,8 @@ Java_org_chdb_internal_ChdbNative_arrowStreamCancel(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         auto stream = requireArrowStream(env, stream_id);
         if (!stream)
             return;
@@ -780,6 +820,8 @@ Java_org_chdb_internal_ChdbNative_arrowStreamClose(JNIEnv * env, jclass, jlong s
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         auto base = HandleRegistry::instance().remove(stream_id, kKindArrowStream);
         if (!base)
             return;
@@ -798,6 +840,8 @@ static jlong insertArrowStreamImpl(JNIEnv * env, jlong connection_id,
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 0;
         if (option_flags != 0 && option_flags != 1)
         {
             throwNative(env, "Unknown Arrow insert options");
@@ -920,6 +964,8 @@ Java_org_chdb_internal_ChdbNative_query(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 0;
         auto connection = requireConnection(env, connection_id);
         if (!connection)
             return 0;
@@ -1096,7 +1142,9 @@ Java_org_chdb_internal_ChdbNative_classifyQuery(JNIEnv * env, jclass, jlong conn
 {
     try
     {
-        // Optional symbol: present from v26.7.2-rc.2, so on the pinned v26.11.1 baseline,
+        if (refuseInsideScalarFunction(env))
+            return nullptr;
+        // Optional symbol: present from v26.7.2-rc.2, so on the pinned v26.11.2-rc.3 baseline,
         // absent on anything older. Null tells the Java side to use its own statement-shape
         // heuristic rather than failing the query.
         const auto classify = optionalApi().classify_query_n;
@@ -1218,6 +1266,8 @@ Java_org_chdb_internal_ChdbNative_rowBinaryOpen(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 0;
         auto connection = requireConnection(env, connection_id);
         if (!connection)
             return 0;
@@ -1293,6 +1343,8 @@ Java_org_chdb_internal_ChdbNative_rowBinaryFetch(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return nullptr;
         auto handle = requireRowBinary(env, id);
         if (!handle)
             return nullptr;
@@ -1359,6 +1411,8 @@ Java_org_chdb_internal_ChdbNative_rowBinaryCancel(
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         auto handle = requireRowBinary(env, id);
         if (!handle)
             return;
@@ -1386,6 +1440,8 @@ Java_org_chdb_internal_ChdbNative_rowBinaryClose(JNIEnv * env, jclass, jlong id)
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return;
         auto base = HandleRegistry::instance().remove(id, kKindRowBinary);
         if (!base)
             return;
@@ -1396,6 +1452,675 @@ Java_org_chdb_internal_ChdbNative_rowBinaryClose(JNIEnv * env, jclass, jlong id)
     catch (const std::exception & e)
     {
         throwNative(env, std::string("failed to close the RowBinary stream: ") + e.what());
+    }
+}
+
+// ====================================================================== scalar functions
+//
+// chDB calls a registered function's callback once per block of rows, on its own threads and
+// several at once. The callback attaches its thread to the JVM and calls
+// ScalarFunctionCallback.invoke with the addresses of the batch's Arrow C Data structs. Java reads
+// them through copyArrowArray -- chdb-jdbc's row-at-a-time functions -- or imports them with Arrow
+// Java, for chdb-arrow's, and fills the result the same two ways. invoke catches every Throwable
+// and returns its message, so nothing Java throws reaches chDB's frames; the message goes into
+// chDB's error buffer and becomes the query's error.
+
+namespace
+{
+
+// The Java side of one registration, owned by chDB from a successful
+// chdb_create_scalar_function until it calls destroyScalarFunction.
+struct ScalarFunctionState
+{
+    JavaVM * vm = nullptr;
+    // Global reference to the org.chdb.internal.ScalarFunctionCallback.
+    jobject callback = nullptr;
+    // byte[] invoke(long, long, long, long) and void destroyed(), looked up once, on the Java
+    // thread that registered the function: an engine thread has no Java frame, so FindClass there
+    // would search the system class loader, which need not be the one that loaded the driver.
+    jmethodID invoke = nullptr;
+    jmethodID destroyed = nullptr;
+};
+
+// Marks this thread as running a scalar function for the length of an upcall.
+class InsideScalarFunction
+{
+public:
+    InsideScalarFunction() : outer_(t_inside_scalar_function) { t_inside_scalar_function = true; }
+    ~InsideScalarFunction() { t_inside_scalar_function = outer_; }
+
+    InsideScalarFunction(const InsideScalarFunction &) = delete;
+    InsideScalarFunction & operator=(const InsideScalarFunction &) = delete;
+
+private:
+    const bool outer_;
+};
+
+// Sets aside an exception pending on this thread for the length of an upcall, and throws it again
+// afterwards. One can be pending when chDB calls back on a thread that is itself inside a JNI call:
+// a destroy run by the cleanup of a statement the shim has already queued an error for. Calling
+// into Java with one pending is undefined.
+class PendingException
+{
+public:
+    explicit PendingException(JNIEnv * env) : env_(env), pending_(env->ExceptionOccurred())
+    {
+        if (pending_ != nullptr)
+            env_->ExceptionClear();
+    }
+
+    ~PendingException()
+    {
+        if (pending_ == nullptr)
+            return;
+        env_->Throw(pending_);
+        env_->DeleteLocalRef(pending_);
+    }
+
+    PendingException(const PendingException &) = delete;
+    PendingException & operator=(const PendingException &) = delete;
+
+private:
+    JNIEnv * const env_;
+    const jthrowable pending_;
+};
+
+}  // namespace
+
+extern "C" {
+
+// Detaches a thread the shim attached, as the thread exits. An engine thread runs many batches,
+// so it is attached once and stays attached rather than paying for an attach and a detach every
+// time; detaching at exit is what stops the JVM keeping a java.lang.Thread for every engine thread
+// that has come and gone.
+static void detachAtThreadExit(void * vm)
+{
+    static_cast<JavaVM *>(vm)->DetachCurrentThread();
+}
+
+}  // extern "C"
+
+namespace
+{
+
+pthread_key_t attachedThreads()
+{
+    static const pthread_key_t key = []
+    {
+        pthread_key_t created;
+        pthread_key_create(&created, detachAtThreadExit);
+        return created;
+    }();
+    return key;
+}
+
+// The calling thread's JNIEnv, attaching it to the JVM first if it is an engine thread the JVM has
+// not seen. As a daemon, so that an engine thread never keeps the JVM from exiting. Null if the JVM
+// refuses.
+JNIEnv * attachCurrentThread(JavaVM * vm)
+{
+    JNIEnv * env = nullptr;
+    const jint status = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_8);
+    if (status == JNI_OK)
+        return env;
+    if (status != JNI_EDETACHED)
+        return nullptr;
+    // Named after the engine thread, so that a thread dump says which of chDB's pools it is from.
+    char name[64] = {0};
+    if (pthread_getname_np(pthread_self(), name, sizeof(name)) != 0 || name[0] == '\0')
+        std::strcpy(name, "chdb-engine");
+    JavaVMAttachArgs args{JNI_VERSION_1_8, name, nullptr};
+    if (vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), &args) != JNI_OK)
+        return nullptr;
+    pthread_setspecific(attachedThreads(), vm);
+    return env;
+}
+
+jlong addressOf(const void * pointer)
+{
+    return static_cast<jlong>(reinterpret_cast<uintptr_t>(pointer));
+}
+
+}  // namespace
+
+extern "C" {
+
+// chdb_scalar_function_callback. Lets nothing escape: a C++ exception or a Java one would unwind
+// through chDB's frames, so both end up in the error buffer instead.
+static int callScalarFunction(
+    void * user_data,
+    void * argument_schema,
+    void * arguments,
+    void * result_schema,
+    void * result,
+    char * error,
+    size_t error_size)
+{
+    const auto * state = static_cast<const ScalarFunctionState *>(user_data);
+    try
+    {
+        JNIEnv * env = attachCurrentThread(state->vm);
+        if (env == nullptr)
+        {
+            writeErrorMessage("the JVM refused to attach this engine thread, so the Java scalar function cannot run on it",
+                              error, error_size);
+            return 1;
+        }
+        PendingException pending(env);
+        // An attached engine thread never returns to Java, so its local references would pile up
+        // across batches without a frame of their own.
+        if (env->PushLocalFrame(4) != 0)
+        {
+            env->ExceptionClear();
+            writeErrorMessage("out of memory calling the Java scalar function", error, error_size);
+            return 1;
+        }
+        jobject message = nullptr;
+        {
+            InsideScalarFunction inside;
+            message = env->CallObjectMethod(
+                state->callback, state->invoke, addressOf(argument_schema), addressOf(arguments),
+                addressOf(result_schema), addressOf(result));
+        }
+        int status = 0;
+        if (env->ExceptionCheck())
+        {
+            // invoke catches every Throwable, so this is one thrown while it was turning a failure
+            // into a message -- an OutOfMemoryError, say. There is no message left to report.
+            env->ExceptionClear();
+            writeErrorMessage("the Java scalar function failed, and so did reporting why", error, error_size);
+            status = 1;
+        }
+        else if (message != nullptr)
+        {
+            auto bytes = static_cast<jbyteArray>(message);
+            std::string text(static_cast<size_t>(env->GetArrayLength(bytes)), '\0');
+            if (!text.empty())
+                env->GetByteArrayRegion(bytes, 0, static_cast<jsize>(text.size()), reinterpret_cast<jbyte *>(&text[0]));
+            writeErrorMessage(text, error, error_size);
+            status = 1;
+        }
+        env->PopLocalFrame(nullptr);
+        return status;
+    }
+    catch (const std::exception & e)
+    {
+        writeErrorMessage(std::string("the Java scalar function could not be called: ") + e.what(), error, error_size);
+        return 1;
+    }
+    catch (...)
+    {
+        writeErrorMessage("the Java scalar function could not be called", error, error_size);
+        return 1;
+    }
+}
+
+// destroy of chdb_scalar_function_options. chDB calls it once, after the function is dropped and
+// nothing uses it, on whichever thread let go of it last -- possibly inside another chDB call,
+// which is why ScalarFunctionCallback.destroyed must not call chDB either.
+static void destroyScalarFunction(void * user_data)
+{
+    auto * state = static_cast<ScalarFunctionState *>(user_data);
+    if (JNIEnv * env = attachCurrentThread(state->vm))
+    {
+        PendingException pending(env);
+        env->CallVoidMethod(state->callback, state->destroyed);
+        // destroyed() catches whatever releasing the function's resources throws, so there is
+        // nothing here to report, and nobody to report it to.
+        env->ExceptionClear();
+        env->DeleteGlobalRef(state->callback);
+    }
+    // Without a JNIEnv the global reference cannot be deleted. It stays: a leak of one object,
+    // where anything else would be a crash.
+    delete state;
+}
+
+}  // extern "C"
+
+namespace
+{
+
+// org.chdb.internal.ArrowColumn: the class, its constructor and its fields.
+struct ArrowColumnClass
+{
+    jclass column = nullptr;      // global reference
+    jclass byte_array = nullptr;  // global reference to byte[]
+    jmethodID constructor = nullptr;
+    jfieldID format = nullptr;
+    jfieldID nullable = nullptr;
+    jfieldID length = nullptr;
+    jfieldID offset = nullptr;
+    jfieldID null_count = nullptr;
+    jfieldID buffers = nullptr;
+    jfieldID children = nullptr;
+};
+
+// Looked up once and kept for the life of the process, like the handle registry: callbacks can
+// still be running on engine threads while the JVM exits. Null, with the JNI error pending, when a
+// lookup fails -- which means the shim and the driver JAR come from different releases.
+const ArrowColumnClass * arrowColumnClass(JNIEnv * env)
+{
+    static std::atomic<const ArrowColumnClass *> cached{nullptr};
+    // A leaf: held only around the lookups below, never with another of the shim's locks.
+    static std::mutex mutex;
+
+    if (const ArrowColumnClass * known = cached.load(std::memory_order_acquire))
+        return known;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (const ArrowColumnClass * known = cached.load(std::memory_order_relaxed))
+        return known;
+
+    jclass column = env->FindClass("org/chdb/internal/ArrowColumn");
+    if (column == nullptr)
+        return nullptr;
+    jclass byte_array = env->FindClass("[B");
+    if (byte_array == nullptr)
+        return nullptr;
+    auto found = std::make_unique<ArrowColumnClass>();
+    found->constructor = env->GetMethodID(
+        column, "<init>", "(Ljava/lang/String;Ljava/lang/String;ZIII[[B[Lorg/chdb/internal/ArrowColumn;)V");
+    found->format = env->GetFieldID(column, "format", "Ljava/lang/String;");
+    found->nullable = env->GetFieldID(column, "nullable", "Z");
+    found->length = env->GetFieldID(column, "length", "I");
+    found->offset = env->GetFieldID(column, "offset", "I");
+    found->null_count = env->GetFieldID(column, "nullCount", "I");
+    found->buffers = env->GetFieldID(column, "buffers", "[[B");
+    found->children = env->GetFieldID(column, "children", "[Lorg/chdb/internal/ArrowColumn;");
+    if (env->ExceptionCheck())
+        return nullptr;
+    found->column = static_cast<jclass>(env->NewGlobalRef(column));
+    found->byte_array = static_cast<jclass>(env->NewGlobalRef(byte_array));
+    env->DeleteLocalRef(column);
+    env->DeleteLocalRef(byte_array);
+    if (found->column == nullptr || found->byte_array == nullptr)
+    {
+        throwOutOfMemory(env, "out of memory looking up org.chdb.internal.ArrowColumn");
+        return nullptr;
+    }
+    const ArrowColumnClass * published = found.release();
+    cached.store(published, std::memory_order_release);
+    return published;
+}
+
+// How deep copies follow children. An argument type is a few levels deep; this only keeps a
+// pathological one from exhausting an engine thread's stack.
+constexpr int kMaxArrowDepth = 32;
+
+// Copies one array and its children onto the Java heap as an ArrowColumn. Null with an exception
+// pending on failure.
+jobject copyArrowColumn(
+    JNIEnv * env, const ArrowColumnClass & classes, const ArrowSchema & schema, const ArrowArray & array, int depth)
+{
+    std::vector<ArrowBufferExtent> extents;
+    std::string error;
+    if (depth > kMaxArrowDepth)
+        error = "the Arrow array is nested deeper than " + std::to_string(kMaxArrowDepth) + " levels";
+    else if (!arrowBufferExtents(schema, array, extents, error))
+    {
+    }
+    else if (schema.n_children != array.n_children
+             || (schema.n_children > 0 && (schema.children == nullptr || array.children == nullptr)))
+        error = "the Arrow schema and array disagree about their children";
+    else if (array.length > INT32_MAX || array.offset > INT32_MAX - array.length)
+        error = "an Arrow array of " + std::to_string(array.length) + " rows is too large to copy into Java";
+    if (!error.empty())
+    {
+        throwNative(env, error);
+        return nullptr;
+    }
+
+    jobjectArray buffers = env->NewObjectArray(static_cast<jsize>(extents.size()), classes.byte_array, nullptr);
+    if (buffers == nullptr)
+        return nullptr;
+    for (size_t i = 0; i < extents.size(); ++i)
+    {
+        if (extents[i].data == nullptr)
+            continue;  // absent: no nulls, or zero bytes
+        if (extents[i].size > static_cast<size_t>(INT32_MAX))
+        {
+            throwNative(env, "an Arrow buffer of " + std::to_string(extents[i].size) + " bytes is too large to copy into Java");
+            return nullptr;
+        }
+        const auto size = static_cast<jsize>(extents[i].size);
+        jbyteArray bytes = env->NewByteArray(size);
+        if (bytes == nullptr)
+            return nullptr;
+        env->SetByteArrayRegion(bytes, 0, size, static_cast<const jbyte *>(extents[i].data));
+        env->SetObjectArrayElement(buffers, static_cast<jsize>(i), bytes);
+        env->DeleteLocalRef(bytes);
+    }
+
+    jobjectArray children = env->NewObjectArray(static_cast<jsize>(schema.n_children), classes.column, nullptr);
+    if (children == nullptr)
+        return nullptr;
+    for (int64_t i = 0; i < schema.n_children; ++i)
+    {
+        jobject child = copyArrowColumn(env, classes, *schema.children[i], *array.children[i], depth + 1);
+        if (child == nullptr)
+            return nullptr;
+        env->SetObjectArrayElement(children, static_cast<jsize>(i), child);
+        env->DeleteLocalRef(child);
+    }
+
+    jstring format = env->NewStringUTF(schema.format);
+    if (format == nullptr)
+        return nullptr;
+    const std::string extension_name = arrowExtensionName(schema.metadata);
+    jstring extension = nullptr;
+    if (!extension_name.empty())
+    {
+        extension = env->NewStringUTF(extension_name.c_str());
+        if (extension == nullptr)
+            return nullptr;
+    }
+    jobject column = env->NewObject(
+        classes.column, classes.constructor, format, extension,
+        static_cast<jboolean>((schema.flags & ARROW_FLAG_NULLABLE) != 0), static_cast<jint>(array.length),
+        static_cast<jint>(array.offset), static_cast<jint>(array.null_count), buffers, children);
+    env->DeleteLocalRef(format);
+    if (extension != nullptr)
+        env->DeleteLocalRef(extension);
+    env->DeleteLocalRef(buffers);
+    env->DeleteLocalRef(children);
+    return column;
+}
+
+// Reads an ArrowColumn the Java side built into an ArrowOwnedArray, copying its buffers. False
+// with an exception pending on failure.
+bool readArrowColumn(JNIEnv * env, const ArrowColumnClass & classes, jobject column, ArrowOwnedArray & out, int depth)
+{
+    if (column == nullptr || depth > kMaxArrowDepth)
+    {
+        throwNative(env, column == nullptr ? "an Arrow result column is null" : "an Arrow result is nested too deep");
+        return false;
+    }
+    auto format = static_cast<jstring>(env->GetObjectField(column, classes.format));
+    if (format == nullptr)
+    {
+        throwNative(env, "an Arrow result column has no format");
+        return false;
+    }
+    const char * chars = env->GetStringUTFChars(format, nullptr);
+    if (chars == nullptr)
+        return false;
+    out.format = chars;
+    env->ReleaseStringUTFChars(format, chars);
+    env->DeleteLocalRef(format);
+    out.nullable = env->GetBooleanField(column, classes.nullable) == JNI_TRUE;
+    out.length = env->GetIntField(column, classes.length);
+    out.offset = env->GetIntField(column, classes.offset);
+    out.null_count = env->GetIntField(column, classes.null_count);
+
+    auto buffers = static_cast<jobjectArray>(env->GetObjectField(column, classes.buffers));
+    const jsize buffer_count = buffers == nullptr ? 0 : env->GetArrayLength(buffers);
+    out.buffers.resize(static_cast<size_t>(buffer_count));
+    for (jsize i = 0; i < buffer_count; ++i)
+    {
+        auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(buffers, i));
+        if (bytes == nullptr)
+            continue;  // absent
+        const jsize size = env->GetArrayLength(bytes);
+        ArrowOwnedArray::Buffer & buffer = out.buffers[static_cast<size_t>(i)];
+        buffer.present = true;
+        buffer.bytes.resize(static_cast<size_t>(size));
+        if (size > 0)
+            env->GetByteArrayRegion(bytes, 0, size, reinterpret_cast<jbyte *>(buffer.bytes.data()));
+        env->DeleteLocalRef(bytes);
+    }
+    if (buffers != nullptr)
+        env->DeleteLocalRef(buffers);
+
+    auto children = static_cast<jobjectArray>(env->GetObjectField(column, classes.children));
+    const jsize child_count = children == nullptr ? 0 : env->GetArrayLength(children);
+    out.children.resize(static_cast<size_t>(child_count));
+    for (jsize i = 0; i < child_count; ++i)
+    {
+        jobject child = env->GetObjectArrayElement(children, i);
+        const bool read = readArrowColumn(env, classes, child, out.children[static_cast<size_t>(i)], depth + 1);
+        if (child != nullptr)
+            env->DeleteLocalRef(child);
+        if (!read)
+            return false;
+    }
+    if (children != nullptr)
+        env->DeleteLocalRef(children);
+    return !env->ExceptionCheck();
+}
+
+bool hasNul(const std::string & text)
+{
+    return text.find('\0') != std::string::npos;
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_chdb_internal_ChdbNative_scalarFunctionsAvailable(JNIEnv *, jclass)
+{
+    const OptionalApi & api = optionalApi();
+    return api.create_scalar_function != nullptr && api.drop_scalar_function != nullptr ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_chdb_internal_ChdbNative_createScalarFunction(
+    JNIEnv * env,
+    jclass,
+    jlong connection_id,
+    jbyteArray name_bytes,
+    jobjectArray argument_type_bytes,
+    jbyteArray return_type_bytes,
+    jint flags,
+    jobject callback)
+{
+    try
+    {
+        if (refuseInsideScalarFunction(env))
+            return;
+        // Optional symbol, from v26.11.2-rc.3. The Java side checks scalarFunctionsAvailable()
+        // first and says which release has it; this is the backstop.
+        const auto create = optionalApi().create_scalar_function;
+        if (create == nullptr)
+        {
+            throwNative(env, "this libchdb does not export chdb_create_scalar_function, which chdb-core v26.11.2-rc.3 added");
+            return;
+        }
+        const uint32_t known = kScalarFunctionVolatile | kScalarFunctionSpecialNullHandling | kScalarFunctionBinaryStrings;
+        if (callback == nullptr || (static_cast<uint32_t>(flags) & ~known) != 0)
+        {
+            throwNative(env, callback == nullptr ? "the scalar function callback is null" : "invalid scalar function flags");
+            return;
+        }
+        auto connection = requireConnection(env, connection_id);
+        if (!connection)
+            return;
+
+        std::string name;
+        std::string return_type;
+        std::vector<std::string> argument_types;
+        if (!toBytes(env, name_bytes, name) || !toBytes(env, return_type_bytes, return_type)
+            || !toBytesVector(env, argument_type_bytes, argument_types))
+            return;
+        bool valid = !name.empty() && !hasNul(name) && !return_type.empty() && !hasNul(return_type);
+        for (const auto & type : argument_types)
+            valid = valid && !type.empty() && !hasNul(type);
+        if (!valid)
+        {
+            throwNative(env, "a scalar function name or type is empty or contains a NUL byte");
+            return;
+        }
+
+        auto state = std::make_unique<ScalarFunctionState>();
+        if (env->GetJavaVM(&state->vm) != JNI_OK)
+        {
+            throwNative(env, "cannot reach the JVM to register a scalar function");
+            return;
+        }
+        jclass base = env->FindClass("org/chdb/internal/ScalarFunctionCallback");
+        if (base == nullptr)
+            return;
+        state->invoke = env->GetMethodID(base, "invoke", "(JJJJ)[B");
+        state->destroyed = env->GetMethodID(base, "destroyed", "()V");
+        env->DeleteLocalRef(base);
+        // Looked up here, on a Java thread, for the reason ScalarFunctionState gives: the
+        // callbacks that use it run where FindClass may not see the driver.
+        if (state->invoke == nullptr || state->destroyed == nullptr || arrowColumnClass(env) == nullptr)
+            return;
+
+        std::vector<const char *> type_pointers;
+        type_pointers.reserve(argument_types.size());
+        for (const auto & type : argument_types)
+            type_pointers.push_back(type.c_str());
+        ScalarFunctionOptionsV1 options{};
+        options.struct_size = sizeof(options);
+        options.argument_types = type_pointers.empty() ? nullptr : type_pointers.data();
+        options.argument_count = type_pointers.size();
+        options.return_type = return_type.c_str();
+        options.flags = static_cast<uint32_t>(flags);
+        options.callback = callScalarFunction;
+        options.user_data = state.get();
+        options.destroy = destroyScalarFunction;
+
+        state->callback = env->NewGlobalRef(callback);
+        if (state->callback == nullptr)
+        {
+            throwOutOfMemory(env, "out of memory registering a scalar function");
+            return;
+        }
+        chdb_result * raw = nullptr;
+        bool closed = false;
+        {
+            std::lock_guard<std::mutex> lock(connection->mutex);
+            closed = connection->conn == nullptr;
+            if (!closed)
+                raw = create(*connection->conn, name.c_str(), &options);
+        }
+        std::unique_ptr<chdb_result, decltype(&chdb_destroy_query_result)> result(raw, &chdb_destroy_query_result);
+        const std::string error
+            = closed ? std::string("the connection was closed before the function could be registered") : resultError(result.get());
+        if (!error.empty())
+        {
+            // A failed registration transfers nothing: the state is still the shim's to free.
+            env->DeleteGlobalRef(state->callback);
+            throwNative(env, error);
+            return;
+        }
+        // chDB owns it now, and hands it back through destroyScalarFunction.
+        state.release();
+    }
+    catch (const std::bad_alloc &)
+    {
+        throwOutOfMemory(env, "out of memory registering a scalar function");
+    }
+    catch (const std::exception & e)
+    {
+        throwNative(env, std::string("scalar function registration failed: ") + e.what());
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_chdb_internal_ChdbNative_dropScalarFunction(JNIEnv * env, jclass, jbyteArray name_bytes)
+{
+    try
+    {
+        if (refuseInsideScalarFunction(env))
+            return;
+        const auto drop = optionalApi().drop_scalar_function;
+        if (drop == nullptr)
+        {
+            throwNative(env, "this libchdb does not export chdb_drop_scalar_function, which chdb-core v26.11.2-rc.3 added");
+            return;
+        }
+        std::string name;
+        if (!toBytes(env, name_bytes, name))
+            return;
+        if (name.empty() || hasNul(name))
+        {
+            throwNative(env, "a scalar function name is empty or contains a NUL byte");
+            return;
+        }
+        // No connection: registrations outlive every connection, and chdb.h lets this one be NULL.
+        // chDB may destroy the function inside this call, which upcalls Java on this thread.
+        std::unique_ptr<chdb_result, decltype(&chdb_destroy_query_result)> result(
+            drop(nullptr, name.c_str()), &chdb_destroy_query_result);
+        const std::string error = resultError(result.get());
+        if (!error.empty())
+            throwNative(env, error);
+    }
+    catch (const std::exception & e)
+    {
+        throwNative(env, std::string("dropping the scalar function failed: ") + e.what());
+    }
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_org_chdb_internal_ChdbNative_copyArrowArray(JNIEnv * env, jclass, jlong schema_address, jlong array_address)
+{
+    try
+    {
+        if (schema_address == 0 || array_address == 0)
+        {
+            throwNative(env, "Arrow schema or array address is null");
+            return nullptr;
+        }
+        const ArrowColumnClass * classes = arrowColumnClass(env);
+        if (classes == nullptr)
+            return nullptr;
+        const auto * schema = reinterpret_cast<const ArrowSchema *>(static_cast<uintptr_t>(schema_address));
+        const auto * array = reinterpret_cast<const ArrowArray *>(static_cast<uintptr_t>(array_address));
+        if (schema->release == nullptr || array->release == nullptr)
+        {
+            throwNative(env, "the Arrow array was already released");
+            return nullptr;
+        }
+        return copyArrowColumn(env, *classes, *schema, *array, 0);
+    }
+    catch (const std::bad_alloc &)
+    {
+        throwOutOfMemory(env, "out of memory copying an Arrow array");
+        return nullptr;
+    }
+    catch (const std::exception & e)
+    {
+        throwNative(env, std::string("copying the Arrow array failed: ") + e.what());
+        return nullptr;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_chdb_internal_ChdbNative_exportArrowArray(
+    JNIEnv * env, jclass, jobject column, jlong schema_address, jlong array_address)
+{
+    try
+    {
+        if (schema_address == 0 || array_address == 0)
+        {
+            throwNative(env, "Arrow schema or array address is null");
+            return;
+        }
+        const ArrowColumnClass * classes = arrowColumnClass(env);
+        if (classes == nullptr)
+            return;
+        auto * schema = reinterpret_cast<ArrowSchema *>(static_cast<uintptr_t>(schema_address));
+        auto * array = reinterpret_cast<ArrowArray *>(static_cast<uintptr_t>(array_address));
+        if (schema->release != nullptr || array->release != nullptr)
+        {
+            throwNative(env, "the Arrow result was already filled");
+            return;
+        }
+        ArrowOwnedArray owned;
+        if (!readArrowColumn(env, *classes, column, owned, 0))
+            return;
+        std::string error;
+        if (!exportArrowArray(std::move(owned), schema, array, error))
+            throwNative(env, error);
+    }
+    catch (const std::bad_alloc &)
+    {
+        throwOutOfMemory(env, "out of memory exporting an Arrow array");
+    }
+    catch (const std::exception & e)
+    {
+        throwNative(env, std::string("exporting the Arrow array failed: ") + e.what());
     }
 }
 
@@ -1412,6 +2137,8 @@ Java_org_chdb_internal_ChdbNative_shutdown(JNIEnv * env, jclass)
 {
     try
     {
+        if (refuseInsideScalarFunction(env))
+            return 1;
         // Optional symbol, like the classifier. 2 means "this engine has no chdb_shutdown",
         // which is not a failure: skipping it is as safe as it always was for a process
         // that simply exits.

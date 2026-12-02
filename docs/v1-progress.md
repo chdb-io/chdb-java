@@ -14,11 +14,15 @@ sanitizer runs on one Linux and one macOS toolchain. Sixteen platform-and-JDK co
 green.
 
 The baseline subsequently moved to **engine 26.7.2-rc.2** (issue #8), **26.7.3**,
-**26.11.0-rc.1** and **26.11.0-rc.2**. This development branch now targets
-**26.11.1**, the stable release after the Arrow registration fixes. The `1.1.0-rc.1` tag
-passed its four-platform build and Arrow checks, and its Maven repository was published on
-2026-11-17. The older sixteen-way result above describes 26.7.0; the new baseline also passed
-the main branch Java 11/17/21/25 platform matrix before tagging.
+**26.11.0-rc.1**, **26.11.0-rc.2** and **26.11.1**, the stable release after the Arrow
+registration fixes that `1.1.0` is built on. The `1.1.0-rc.1` tag passed its four-platform
+build and Arrow checks, and its Maven repository was published on 2026-11-17. The older
+sixteen-way result above describes 26.7.0; 26.11.1 also passed the main branch Java
+11/17/21/25 platform matrix before tagging.
+
+This development branch now targets **26.11.2-rc.3**, a chdb-core **pre-release** that adds the
+scalar function ABI, so §4.3 applies again: only `1.2.0-rc.<n>` versions can be cut from it, and
+a stable core has to be pinned before `1.2.0`. It needs its own four-platform CI matrix.
 
 26.7.3 is a **stable** chdb-core release, which cleared the [work plan §4.3
 ](../CHDB_JAVA_V1_WORK_PLAN.md) bar that 26.7.2-rc.2 could not: a binding built on an engine
@@ -54,8 +58,8 @@ consumer check completed after upload.
 | ✅ | Four glibc/macOS platforms | `Platform`, with musl detected and refused |
 | ✅ | Direct JNI is the mainline, ADBC the experiment | no Arrow Java dependency anywhere |
 | ✅ | Engine release, dynamic-library checksum and symbol set pinned | `scripts/engine.properties`, SHA-256 per platform from the GitHub release digests |
-| 🟡 | Consistency check across `chdb_version()`, tag and header version | The v26.11.1 macOS arm64 release tarball header is now vendored byte-for-byte and reports `26.11.1`; its runtime agrees. The other platforms need CI confirmation. The `26.5.1-rc.3` constant blamed on upstream turned out to be ours: the vendored header had been copied from chdb-core's source tree instead of its release tarball — [findings §2](upstream-findings.md). Still enforced against `engine.properties` rather than the header |
-| ✅ | C API split into required and optional symbols | 18 required, linker- and load-checked; `chdb_classify_query_n` and `chdb_shutdown` optional via `dlsym`, and present on the current baseline |
+| 🟡 | Consistency check across `chdb_version()`, tag and header version | The v26.11.2-rc.3 release tarball header is now vendored byte-for-byte and reports `26.11.2-rc.3`, identical in all four platform tarballs; the Linux x86_64 runtime agrees. The other platforms need CI confirmation. The `26.5.1-rc.3` constant blamed on upstream turned out to be ours: the vendored header had been copied from chdb-core's source tree instead of its release tarball — [findings §2](upstream-findings.md). Still enforced against `engine.properties` rather than the header |
+| ✅ | C API split into required and optional symbols | 18 required, linker- and load-checked; `chdb_classify_query_n`, `chdb_shutdown`, `chdb_create_scalar_function` and `chdb_drop_scalar_function` optional via `dlsym`, and present on the current baseline |
 | ⬜ | C ABI version and compatibility promise confirmed with Core | needs upstream agreement |
 | ✅ | Signal-handler requirement raised upstream | reproduced, measured and written up in [findings §1](upstream-findings.md), filed as chdb-core #221, and fixed by chdb-core #224 in engine v26.7.3 — the shim's guard now reports no handler to repair, and `run-signal-window-test.sh measure` reports zero |
 

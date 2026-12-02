@@ -5,7 +5,7 @@ arm64 while implementing work-plan phases 0–8 against what was then the pinned
 **v26.7.0**. They are recorded here because every one of them is a decision the driver's code
 depends on, and because several belong upstream rather than in a Java driver.
 
-The baseline has since moved four times. First to **v26.7.2-rc.2** (issue #8, for
+The baseline has since moved seven times. First to **v26.7.2-rc.2** (issue #8, for
 `chdb_shutdown()`), and four of these entries changed with it rather than being carried over:
 
 - **§2 was wrong about who was at fault** and is rewritten. The released header was always
@@ -42,6 +42,14 @@ Then to **v26.11.0-rc.2**, the same baseline plus chdb-core #312:
 - **§2's table gained a fifth column**, and the in-tree constant still says `26.11.0-dev`.
 - **§9's `MergeTree` note is fixed upstream**: `chdb_shutdown()` returns 0 after `MergeTree`
   use once every connection is closed, and it now stops jemalloc's background threads too.
+
+Then, by way of v26.11.0-rc.3 and the stable v26.11.1, to **v26.11.2-rc.3**, a pre-release
+pinned for the scalar function ABI (chdb-core #352):
+
+- **§2's table gained a sixth column**: at the tag the in-tree constant reads `26.11.1`, one
+  release behind the tarball again.
+- **§6 gained two symbols**: `chdb_create_scalar_function` and `chdb_drop_scalar_function` are
+  optional the same way, for Java scalar functions.
 
 The rest still hold on the new engine, and the tests named against each are what demonstrates
 that — they run in `mvn verify` against whichever engine is pinned.
@@ -215,13 +223,13 @@ inverted.
 
 `chdb.h` exists in two places and they do not agree:
 
-| | v26.7.0 | v26.7.2-rc.2 | v26.7.3 | v26.11.0-rc.1 | v26.11.0-rc.2 |
-|---|---|---|---|---|---|
-| `programs/local/chdb.h` at the git tag | `26.5.1-rc.3` | `26.7.2` | `26.7.2` | `26.11.0-dev` | `26.11.0-dev` |
-| `chdb.h` inside the release tarball | `26.7.0` | `26.7.2-rc.2` | `26.7.3` | `26.11.0-rc.1` | `26.11.0-rc.2` |
-| `chdb_version()` from that tarball's library | `26.7.0` | `26.7.2-rc.2` | `26.7.3` | `26.11.0-rc.1` | `26.11.0-rc.2` |
+| | v26.7.0 | v26.7.2-rc.2 | v26.7.3 | v26.11.0-rc.1 | v26.11.0-rc.2 | v26.11.2-rc.3 |
+|---|---|---|---|---|---|---|
+| `programs/local/chdb.h` at the git tag | `26.5.1-rc.3` | `26.7.2` | `26.7.2` | `26.11.0-dev` | `26.11.0-dev` | `26.11.1` |
+| `chdb.h` inside the release tarball | `26.7.0` | `26.7.2-rc.2` | `26.7.3` | `26.11.0-rc.1` | `26.11.0-rc.2` | `26.11.2-rc.3` |
+| `chdb_version()` from that tarball's library | `26.7.0` | `26.7.2-rc.2` | `26.7.3` | `26.11.0-rc.1` | `26.11.0-rc.2` | `26.11.2-rc.3` |
 
-Five releases, five disagreements, and the v26.7.3 column is the cleanest demonstration yet:
+Six releases, six disagreements, and the v26.7.3 column is the cleanest demonstration yet:
 the in-tree constant did not move at all between v26.7.2-rc.2 and v26.7.3, so a header vendored
 from the git tag would have declared `26.7.2` for an engine whose `chdb_version()` returns
 `26.7.3` — a mismatch the loader refuses. Vendoring from the tarball is therefore not a
@@ -233,7 +241,7 @@ tag v26.7.0, stale constant included, rather than to the header inside the relea
 
 **Consequence for this binding:** `chdb-jni/include/chdb.h` is now taken from the release
 tarball, which is the artifact this binding is built beside and ships against, and
-`shim.built.against.engine.header` reads `26.11.0-rc.3` in this development branch. The rule is recorded in
+`shim.built.against.engine.header` reads `26.11.2-rc.3` in this development branch. The rule is recorded in
 `chdb-jni/CMakeLists.txt` where the vendored header is included: copy it from the tarball, not
 from the source tree, and do not edit it — its value is being byte-identical to what upstream
 shipped, which is what makes the next comparison able to detect drift. This finding was made
@@ -365,9 +373,9 @@ recognize. Validating values without validating names catches the rarer mistake.
 
 **Severity: expected; still handled as optional symbols.**
 
-Neither is in v26.7.0 or v26.7.1-rc.1. Both are in v26.7.2-rc.2, in v26.7.3, in v26.11.0-rc.1
-and in v26.11.0-rc.2 — exported by all four of its platform libraries. The current
-rc.3 baseline must be checked by the new CI matrix.
+Neither is in v26.7.0 or v26.7.1-rc.1. Both are in v26.7.2-rc.2, in v26.7.3, in v26.11.0-rc.1,
+in v26.11.0-rc.2 and in the pinned v26.11.2-rc.3 — exported by all four of its platform
+libraries, read with `llvm-nm` from the four release tarballs.
 Checked in the release library rather than in the source's export list, because the two are not
 the same claim:
 
@@ -393,6 +401,15 @@ degrade rather than fail the load:
   statement has a result set to stream;
 - no `chdb_shutdown`: `ChdbNative.shutdown()` returns 2, and the engine threads are reaped by
   process exit as they always were.
+
+The scalar function ABI, `chdb_create_scalar_function` and `chdb_drop_scalar_function`, arrived
+in v26.11.2-rc.3 -- v26.11.1 exports 62 `chdb_*` symbols, v26.11.2-rc.3 the same 62 and these
+two, on all four platforms -- and is resolved the same way, for the same reason:
+
+- no scalar function ABI: `ChdbFunctions.isScalarFunctionSupported()` is false, and registering
+  a function throws an `SQLFeatureNotSupportedException` naming the release that has it. The
+  loader still loads the engine, and everything else runs. Measured by pointing the loader at
+  the v26.11.1 release library with `-Dchdb.skipEngineVersionCheck=true`.
 
 `chdb_shutdown()` turned out to be narrower than issue #8 assumed — see §9.
 

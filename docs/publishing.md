@@ -268,8 +268,8 @@ Apache-2.0, `LICENSE` in the repository, declared in the POM. Nothing to do.
 ### The redistributed engine
 
 Each platform package ships a ~326 MB `libchdb.so` verbatim from a chdb-core release. It
-statically links ClickHouse and **1081 third-party components** on v26.11.1 and v26.11.0-rc.3
-(1082 on v26.11.0-rc.1/rc.2; 968 through v26.7.3).
+statically links ClickHouse and **1038 third-party components** on v26.11.2-rc.3 (1081 on
+v26.11.1 and v26.11.0-rc.3; 1082 on v26.11.0-rc.1/rc.2; 968 through v26.7.3).
 
 That number, and the licence of each one, comes from the engine itself:
 
@@ -318,18 +318,27 @@ The sixth, for stable v26.11.1, was regenerated from its macOS arm64 release bin
 byte-identical to rc.3: 1081 entries and the same inventory SHA-256. The remaining three
 platform binaries still need the Java release CI inventory check.
 
+The seventh, for the v26.11.2-rc.3 pre-release, differs again: 1038 entries, regenerated from
+its Linux x86_64 release binary. 66 component names left, most of them vendored Rust crates
+(`axum`, `tonic`, `objc2`, the `cap-*` family and others), and 22 arrived (`pest`, `ucd-trie`,
+`serde_norway`, versioned `toml*` entries and others), with `gdeflate` back. Every arrival is
+permissive, apart from two `Third-party notices` entries pointing at the
+`THIRD_PARTY_NOTICES` files of `mongo-c-driver` and `zxc`, both components that were already
+there under Apache and BSD. One copyleft entry left: the MPL-2.0 `webpki-roots-0.26.1` is no
+longer vendored, and the `webpki-roots` 1.0.x copies that remain are CDLA-Permissive-2.0. The
+copyleft set below is therefore ten, down from eleven.
+
 ### The one open question
 
 Reading the inventory rather than guessing at it: most components are permissive, and several
 that a filename scan calls GPL are dual licensed with the permissive half in force — `zstd` is
 BSD-3, `rocksdb` is Apache-2.0, `liburing` is MIT, `ittapi` is `GPL-2.0-only OR BSD-3-Clause`.
 
-Eleven carry a copyleft licence with no permissive alternative, in two families:
+Ten carry a copyleft licence with no permissive alternative, in two families:
 
 ```
 lemmagen-c   libgsasl   libssh   mariadb-connector-c   xz                    (LGPL)
-cbindgen   defer-drop   fortanix-sgx-abi   shuffling-allocator   timer   webpki-roots
-                                                                            (MPL-2.0)
+cbindgen   defer-drop   fortanix-sgx-abi   shuffling-allocator   timer       (MPL-2.0)
 ```
 
 LGPL carries obligations under **static** linking that it does not under dynamic, and
@@ -340,7 +349,7 @@ relinking requirement, so the obligation is to offer the source of any modified 
 Several of the MPL components are plainly build-time Rust tooling — `cbindgen` generates
 headers, `fortanix-sgx-abi` is for SGX enclaves — and are unlikely to be in a chDB build at
 all. But *unlikely* is not *established*, which is the same problem as with the LGPL five:
-whether any of the eleven is actually in the binary cannot be settled from the binary. It is
+whether any of the ten is actually in the binary cannot be settled from the binary. It is
 stripped to 582 dynamic symbols and links statically. `nm` finds no `ssh_`, `mysql_`, `numa_`,
 `lzma_` or `gsasl_` symbols, which proves nothing either way. That question belongs to the
 engine build configuration.
@@ -354,9 +363,10 @@ So the task is to **inherit and verify**, not to derive an answer here:
 2. If there is not, that is a finding about all three distributions, and should be raised as
    such rather than solved inside this repository.
 
-`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those eleven, so a
-twelfth appearing in a future engine fails CI rather than shipping unnoticed — as does one
-leaving, which is how `numactl`'s removal surfaced. It matches a copyleft *family* pattern —
+`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those ten, so an
+eleventh appearing in a future engine fails CI rather than shipping unnoticed — as does one
+leaving, which is how the removals of `numactl` and the MPL-2.0 `webpki-roots` surfaced. It
+matches a copyleft *family* pattern —
 AGPL, GPL, LGPL, MPL, EPL, CDDL, CPL, OSL, SSPL, EUPL, CeCILL, QPL — and then subtracts an
 explicit allowlist of dual-licensed strings, so a new component under a
 licence nobody here anticipated is caught rather than ignored. An earlier version asked only for
@@ -413,7 +423,7 @@ Each step can invalidate the next, so:
 | `com.clickhouse.chdb` namespace permission | ClickHouse Central workspace admin | required before stable release |
 | Sonatype account and portal token | any maintainer | no |
 | A publishing-limit exception | Sonatype support | yes, if the numbers need it |
-| **Position on the eleven copyleft components** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
+| **Position on the ten copyleft components** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
 | Whether chDB is "commercial" for Central | whoever owns the Sonatype relationship | yes |
 
 ---

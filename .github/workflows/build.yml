@@ -470,8 +470,9 @@ jobs:
         run: scripts/fetch-libchdb.sh ${{ matrix.platform }} target/engine/${{ matrix.platform }}
 
       - name: ASan and UBSan over the shim's own logic
-        # chdb_jni_test: the handle registry and the signal guard, with no JVM and no engine
-        # in the process, so ASan's allocator interception is safe.
+        # chdb_jni_test: the handle registry, the signal guard, and the Arrow buffer sizing and
+        # result arrays behind scalar functions, with no JVM and no engine in the process, so
+        # ASan's allocator interception is safe.
         run: scripts/run-sanitizer-tests.sh ${{ matrix.platform }} address,undefined
 
       - name: UBSan over the whole JDBC suite

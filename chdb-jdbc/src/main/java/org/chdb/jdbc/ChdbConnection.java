@@ -19,6 +19,7 @@ import java.sql.Statement;
 import java.sql.Struct;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -30,6 +31,7 @@ import java.util.function.LongFunction;
 import org.chdb.internal.ChdbNative;
 import org.chdb.internal.ChdbNativeException;
 import org.chdb.internal.NativeLibraryLoader;
+import org.chdb.internal.ScalarFunctionCallback;
 import org.chdb.internal.UnsupportedPlatformException;
 
 /**
@@ -122,6 +124,9 @@ public final class ChdbConnection implements Connection {
 
     ChdbConnection(ChdbUrl url) throws SQLException {
         this.url = url;
+        if (ScalarFunctionCallback.isRunningOnThisThread()) {
+            throw ChdbExceptions.insideScalarFunction();
+        }
 
         try {
             // Loads libchdb and the shim. The opt-out from chDB's signal handlers happens
@@ -389,6 +394,44 @@ public final class ChdbConnection implements Connection {
     }
 
     /**
+     * Registers {@code callback} as a scalar function named {@code name}. Bridge for {@link
+     * ChdbScalarFunctionBuilder} and the optional chdb-arrow artifact's builder, which build the
+     * callback; it runs under this connection's statement slot and execution gate like any other
+     * call into the engine. The registration itself is process-wide and outlives this connection.
+     *
+     * <p>If this throws, the function was not registered and {@code callback} is still the
+     * caller's to {@link ScalarFunctionCallback#abandon abandon}.
+     *
+     * @param argumentTypes the parameters' ClickHouse type names, in order
+     * @param flags {@link ScalarFunctionCallback} flag bits
+     */
+    public ChdbFunctions.RegisteredFunction registerScalarFunctionNative(
+            String name, List<String> argumentTypes, String returnType, int flags, ScalarFunctionCallback callback)
+            throws SQLException {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(argumentTypes, "argumentTypes");
+        Objects.requireNonNull(returnType, "returnType");
+        Objects.requireNonNull(callback, "callback");
+        ChdbFunctions.requireSupport();
+        statementSlot.acquire("register scalar function " + name);
+        boolean entered = false;
+        try {
+            entered = executionStarted();
+            if (!entered || isClosed()) {
+                throw ChdbExceptions.closed("Connection");
+            }
+            return ChdbFunctions.create(handle, name, argumentTypes, returnType, flags, callback);
+        } catch (ChdbNativeException e) {
+            throw ChdbExceptions.wrap("Cannot register scalar function " + name, e);
+        } finally {
+            if (entered) {
+                executionFinished();
+            }
+            statementSlot.release();
+        }
+    }
+
+    /**
      * Announces that this thread is about to start a statement in the engine.
      *
      * <p>{@code false} means the shutdown hook has taken this connection and is closing it, so
@@ -594,6 +637,11 @@ public final class ChdbConnection implements Connection {
 
     @Override
     public void close() throws SQLException {
+        // Refused before anything is torn down: closing the connection whose query is running the
+        // function would wait for that query.
+        if (ScalarFunctionCallback.isRunningOnThisThread()) {
+            throw ChdbExceptions.insideScalarFunction();
+        }
         synchronized (closeLock) {
             doClose();
         }
