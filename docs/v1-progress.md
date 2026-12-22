@@ -22,7 +22,7 @@ sixteen-way result above describes 26.7.0; 26.11.1 also passed the main branch J
 
 This development branch now targets **26.11.2-rc.3**, a chdb-core **pre-release** that adds the
 scalar function ABI, so §4.3 applies again: only `1.2.0-rc.<n>` versions can be cut from it, and
-a stable core has to be pinned before `1.2.0`. It needs its own four-platform CI matrix.
+a stable core has to be pinned before `1.2.0`. It needs its own five-platform CI matrix.
 
 26.7.3 is a **stable** chdb-core release, which cleared the [work plan §4.3
 ](../CHDB_JAVA_V1_WORK_PLAN.md) bar that 26.7.2-rc.2 could not: a binding built on an engine

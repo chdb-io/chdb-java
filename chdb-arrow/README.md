@@ -53,7 +53,8 @@ A Maven consumer needs the optional Arrow module and
 ```
 
 The other native artifact IDs are `chdb-native-macos-x86_64`,
-`chdb-native-linux-x86_64-gnu`, and `chdb-native-linux-aarch64-gnu`.
+`chdb-native-linux-x86_64-gnu`, `chdb-native-linux-aarch64-gnu`, and, starting with `1.2.0`,
+`chdb-native-windows-x86_64`.
 The native package brings in `chdb-jdbc`; ordinary JDBC consumers do not need
 `chdb-arrow`. Run the JVM with
 `--add-opens=java.base/java.nio=ALL-UNNAMED` for Arrow Java 19.0.0.
@@ -310,6 +311,6 @@ platform, and run its `scripts/build-native.sh <platform-id>` first.
 The earlier core `26.11.0-rc.2` omitted a `get_schema` release during registration:
 a value-correct Java scan left 148 bytes in the Arrow allocator. The later rc.3 fix
 is included in v26.11.1 and v26.11.2-rc.3, so the Arrow input and insert tests run on this
-baseline. CI exercises the same suite on all four native platforms and Java 11/17/21/25
+baseline. CI exercises the same suite on all five native platforms and Java 11/17/21/25
 without a version override. No production deployment should use a local `--local-engine` package or
 `chdb.skipEngineVersionCheck`.

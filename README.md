@@ -29,16 +29,17 @@ try (Connection connection = DriverManager.getConnection("jdbc:chdb::memory:");
 
 ## Support matrix
 
-The JDBC and Arrow suites pass on these four platforms in CI, with Java 11, 17, 21 and 25
-covered by the branch build matrix. The tagged RC also built and tested all four native pairs;
-the published macOS arm64 artifact was independently consumed from `maven.chdb.io`:
+The JDBC and Arrow suites pass on these five platforms in CI, with Java 11, 17, 21 and 25
+covered by the branch build matrix. The tagged RC also built and tested the four Linux and macOS
+native pairs; the published macOS arm64 artifact was independently consumed from
+`maven.chdb.io`. The Windows package starts with `1.2.0`:
 
-| | Linux glibc | macOS |
-|---|---|---|
-| x86_64 | ✅ `chdb-native-linux-x86_64-gnu` | ✅ `chdb-native-macos-x86_64` |
-| aarch64 / arm64 | ✅ `chdb-native-linux-aarch64-gnu` | ✅ `chdb-native-macos-aarch64` |
+| | Linux glibc | macOS | Windows |
+|---|---|---|---|
+| x86_64 | ✅ `chdb-native-linux-x86_64-gnu` | ✅ `chdb-native-macos-x86_64` | ✅ `chdb-native-windows-x86_64` |
+| aarch64 / arm64 | ✅ `chdb-native-linux-aarch64-gnu` | ✅ `chdb-native-macos-aarch64` | ❌ |
 
-- **Java 11 or later.** 11, 17, 21 and 25 each run the full suite on all four platforms. Java 26
+- **Java 11 or later.** 11, 17, 21 and 25 each run the full suite on all five platforms. Java 26
   is tested for forward compatibility only. HotSpot; OpenJ9 is untested.
 - **macOS 11 or later** on arm64, **10.15 or later** on x86_64 — matching what the engine
   supports, pinned at build time and checked against the engine's own minimum.
@@ -47,6 +48,8 @@ the published macOS arm64 artifact was independently consumed from `maven.chdb.i
   engine does. Each package records the figure it was built against in its
   `manifest.properties`, and CI runs the whole test suite on AlmaLinux 8 to demonstrate the
   floor rather than infer it from symbol versions.
+- **Windows 10 version 1607, Windows Server 2016 or later**, and a CPU with AVX2. Some engine
+  features are [not available on Windows](docs/unsupported.md#windows).
 - **Engine in this source branch:** chDB Core **26.11.2-rc.3**, pinned. It is a chdb-core
   *pre-release*, pinned for its scalar function ABI. Java `1.1.0-rc.1` and `1.1.0` use stable
   core `26.11.1`; the older `1.0.0-rc.2` uses `26.11.0-rc.2`. The C ABI is version-locked, so
@@ -54,7 +57,7 @@ the published macOS arm64 artifact was independently consumed from `maven.chdb.i
   struct-layout mismatch. A binding on an engine RC is itself an RC, so only `1.2.0-rc.<n>`
   versions can be cut from this branch until a stable core is pinned
   ([work plan §4.3](CHDB_JAVA_V1_WORK_PLAN.md)).
-- **Not supported:** Windows, musl (Alpine), 32-bit, GraalVM Native Image, Android.
+- **Not supported:** Windows on ARM64, musl (Alpine), 32-bit, GraalVM Native Image, Android.
 
 ## Installing
 
@@ -106,7 +109,7 @@ architecture — declare the driver plus each native package you need:
 ```
 
 Use the same `chdb.version` for the driver, optional Arrow module and all native packages.
-The Central publishing configuration selects six library modules with standalone consumer POMs; the internal
+The Central publishing configuration selects seven library modules with standalone consumer POMs; the internal
 parent and BOM are not published. Existing RC coordinates remain available from the RC repository.
 
 **A native package is large**, because it contains the whole engine: about 110 MiB for macOS
@@ -132,6 +135,7 @@ jdbc:chdb:                         in-memory
 jdbc:chdb::memory:                 in-memory, explicit
 jdbc:chdb:/var/lib/myapp/chdb      on-disk storage
 jdbc:chdb:./data?max_threads=4     relative path, plus engine settings
+jdbc:chdb:C:/myapp/chdb            on-disk storage on Windows; C:\myapp\chdb works as well
 ```
 
 Properties after `?` that the driver does not recognize are passed to the engine as ClickHouse
@@ -263,7 +267,7 @@ never a wrong value. The full list, with what to do instead, is in
 
 ## What has been tested
 
-354 tests, run on **all four platforms × Java 11, 17, 21 and 25** — sixteen combinations — plus
+354 tests, run on **all five platforms × Java 11, 17, 21 and 25** — twenty combinations — plus
 a native sanitizer harness. Every one is green in CI on the current commit.
 
 **178 tests need no engine**, so they run anywhere: the SQL parameter lexer (which `?` is a
@@ -282,7 +286,7 @@ detection.
 | Streaming | 20 million rows in a 512 MB heap grew live heap by 79 KB (RSS by 202 MB, which is transient); slow consumer, early close, `setMaxRows`, and 1000 queries reaching a plateau rather than climbing |
 | Lifetime | every native handle asserted back to zero after every test, including after 150 deliberate query failures; cascading close; use-after-close refused |
 | Cancellation | `cancel()` from another thread and `setQueryTimeout` both stop the engine, not just the Java-side wait |
-| Signal handlers | dispositions identical across load, connect, query and close — and a real `NullPointerException` after connecting, which would kill the JVM if the guard regressed |
+| Signal handlers | on Linux and macOS, dispositions identical across load, connect, query and close — and a real `NullPointerException` after connecting, which would kill the JVM if the guard regressed |
 | Storage path | many connections on one path; a second path refused with a usable diagnosis; rebinding after the last close; a failed connect leaving nothing pinned |
 | Loader | five failure paths: no platform package, a bad override, a missing shim, a corrupted cache and a tampered checksum |
 | Packaging | each platform JAR is built, then the engine is loaded back out of it and a query run, on every platform |
@@ -338,6 +342,9 @@ suite. `scripts/run-sanitizer-tests.sh` explains the split in its header, and
 `scripts/build-native.sh` refuses a platform id that does not match the machine it runs on: a
 shim linked for another architecture fails at `System.load()` in a user's JVM rather than at
 build time. Each platform package is built on its own platform in CI.
+
+On Windows, run the scripts in Git Bash. They need Visual Studio with its C++ tools, and
+`objdump`, which comes with MinGW, on `PATH`.
 
 To build against an engine you compiled yourself:
 
