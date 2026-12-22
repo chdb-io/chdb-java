@@ -26,7 +26,8 @@
 //
 // Resolution uses RTLD_DEFAULT rather than a dlopen handle. By the time any of this runs
 // the Java loader has already System.load()-ed libchdb into the process, so its symbols
-// are in the global namespace and there is no second handle to keep in sync.
+// are in the global namespace and there is no second handle to keep in sync. Windows has no
+// such namespace; there the functions come from the libchdb.dll the shim is linked to.
 
 #pragma once
 

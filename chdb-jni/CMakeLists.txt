@@ -57,6 +57,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The static C++ runtime with MSVC. With the DLL runtime the shim would get whatever
+# msvcp140.dll the JVM has already loaded, which can be older than the one it was built for.
+# Safe for the reason given at the bottom of this file for -static-libstdc++.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 if(NOT CHDB_ENGINE_DIR)
   message(FATAL_ERROR "CHDB_ENGINE_DIR is required: point it at the directory holding the "
                       "pinned libchdb (scripts/fetch-libchdb.sh puts one in target/engine/<platform>)")
@@ -95,7 +100,7 @@ else()
   endif()
   set(CHDB_JNI_INCLUDE_DIRS "${_jdk_home}/include")
   # jni_md.h lives in an OS-named subdirectory that jni.h includes unqualified.
-  foreach(_md_dir darwin linux)
+  foreach(_md_dir darwin linux win32)
     if(EXISTS "${_jdk_home}/include/${_md_dir}/jni_md.h")
       list(APPEND CHDB_JNI_INCLUDE_DIRS "${_jdk_home}/include/${_md_dir}")
     endif()
@@ -103,6 +108,7 @@ else()
 endif()
 message(STATUS "chdb_java_jni: JNI headers from ${CHDB_JNI_INCLUDE_DIRS}")
 
+# On Windows this finds the import library: chdb.lib with MSVC, libchdb.dll.a with MinGW.
 find_library(CHDB_LIBRARY
   NAMES chdb libchdb.so libchdb.dylib
   PATHS "${CHDB_ENGINE_DIR}"
@@ -160,16 +166,23 @@ target_compile_definitions(chdb_java_jni PRIVATE
   CHDB_JNI_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
   CHDB_JNI_EXPECTED_ENGINE_VERSION="${CHDB_ENGINE_VERSION}")
 
-target_compile_options(chdb_java_jni PRIVATE
-  -Wall -Wextra -Wpedantic
-  # A JNI entry point that silently drops an error is the failure mode this shim exists to
-  # prevent, so the warnings that catch it are errors.
-  -Werror=return-type
-  -Werror=uninitialized
-  -Werror=unused-result
-  # JNIEXPORT already makes the entry points visible; everything else stays internal so the
-  # shim cannot accidentally interpose on a libchdb symbol.
-  -fvisibility=hidden)
+if(MSVC)
+  target_compile_options(chdb_java_jni PRIVATE
+    /W4 /permissive- /utf-8
+    # The errors of the other compilers below that MSVC only warns about.
+    /we4715 /we4700)
+else()
+  target_compile_options(chdb_java_jni PRIVATE
+    -Wall -Wextra -Wpedantic
+    # A JNI entry point that silently drops an error is the failure mode this shim exists to
+    # prevent, so the warnings that catch it are errors.
+    -Werror=return-type
+    -Werror=uninitialized
+    -Werror=unused-result
+    # JNIEXPORT already makes the entry points visible; everything else stays internal so the
+    # shim cannot accidentally interpose on a libchdb symbol.
+    -fvisibility=hidden)
+endif()
 
 # pthread keys and thread names, for the engine threads scalar functions attach to the JVM, and
 # the harness's own threads.
@@ -245,6 +258,17 @@ if(APPLE)
     BUILD_WITH_INSTALL_RPATH ON)
   # No -undefined,error here: it is the default on Apple's linker and passing it
   # explicitly now draws a deprecation warning.
+elseif(WIN32)
+  # Windows has no rpath: the shim's import of libchdb.dll is satisfied by the engine the Java
+  # side has already loaded. DLLs have no "lib" prefix there.
+  set_target_properties(chdb_java_jni PROPERTIES PREFIX "")
+  if(MSVC)
+    # Records the name of the PDB instead of its path on the build machine.
+    target_link_options(chdb_java_jni PRIVATE "/PDBALTPATH:%_PDB%")
+  else()
+    # libstdc++, libgcc and winpthreads, for the reason given below.
+    target_link_options(chdb_java_jni PRIVATE -static)
+  endif()
 else()
   set_target_properties(chdb_java_jni PROPERTIES
     SUFFIX ".so"

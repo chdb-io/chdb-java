@@ -1,6 +1,11 @@
 #include "chdb_optional_api.h"
 
-#include <dlfcn.h>
+#ifdef _WIN32
+#    define WIN32_LEAN_AND_MEAN
+#    include <windows.h>
+#else
+#    include <dlfcn.h>
+#endif
 
 namespace chdb_jni
 {
@@ -11,10 +16,17 @@ namespace
 template <typename Fn>
 Fn resolve(const char * name)
 {
+#ifdef _WIN32
+    // No RTLD_DEFAULT on Windows, but the module the shim is linked to is always loaded.
+    // The cast goes through void * because GCC warns about casting between function types.
+    const HMODULE engine = GetModuleHandleW(L"libchdb.dll");
+    return reinterpret_cast<Fn>(reinterpret_cast<void *>(GetProcAddress(engine, name)));
+#else
     // RTLD_DEFAULT searches everything already loaded, which includes libchdb: the Java
     // loader System.load()-s it before the shim, so its symbols are global by the time
     // anything here runs.
     return reinterpret_cast<Fn>(dlsym(RTLD_DEFAULT, name));
+#endif
 }
 
 OptionalApi resolveAll()

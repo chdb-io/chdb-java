@@ -7,6 +7,34 @@
 namespace chdb_jni
 {
 
+#ifdef _WIN32
+
+const std::vector<int> & guardedSignals()
+{
+    static const std::vector<int> none;
+    return none;
+}
+
+const char * signalName(int)
+{
+    return "SIG?";
+}
+
+SignalGuard::SignalGuard() = default;
+SignalGuard::~SignalGuard() = default;
+
+std::vector<int> SignalGuard::restore()
+{
+    return {};
+}
+
+std::string describeSignalDispositions()
+{
+    return {};
+}
+
+#else
+
 namespace
 {
 
@@ -197,5 +225,7 @@ std::string describeSignalDispositions()
     }
     return out;
 }
+
+#endif
 
 }  // namespace chdb_jni
