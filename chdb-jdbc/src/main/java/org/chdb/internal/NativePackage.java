@@ -25,6 +25,8 @@ import java.util.Properties;
  * META-INF/chdb/native/&lt;os&gt;/&lt;arch&gt;/sha256sums.txt
  * </pre>
  *
+ * <p>The two libraries are {@code libchdb.dll} and {@code chdb_java_jni.dll} on Windows.
+ *
  * <p>Resources are read through {@code NativePackage.class.getClassLoader()} rather than the
  * thread context ClassLoader. The libraries must come from the same ClassLoader that defines
  * {@link ChdbNative}, because that is the loader the JVM will consider their owner (work plan
