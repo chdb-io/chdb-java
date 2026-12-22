@@ -178,6 +178,8 @@ jobs:
           mv windows-x86_64-libchdb.tar.gz "target/engine/download/$VERSION-windows-x86_64-libchdb.tar.gz"
 
           # The licence inventory is the pinned engine's, and its test would find the difference.
+          # The tests that read an empty result fail with 26.12.0, but this build has the fix,
+          # chdb-io/chdb-core#398.
           cp "licenses/engine-third-party-$PINNED.tsv" "licenses/engine-third-party-$VERSION.tsv"
           echo "MAVEN_ARGS=$MAVEN_ARGS -Dit.test=!LicenseInventoryIT" >> "$GITHUB_ENV"
 
