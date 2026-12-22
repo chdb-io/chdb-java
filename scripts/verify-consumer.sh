@@ -460,9 +460,11 @@ set -e
 printf '%s\n' "$OUT" | sed 's/^/   | /'
 [ $STATUS -eq 0 ] || die "the consumer could not run a query"
 
-printf '%s\n' "$OUT" | grep -q "engine=${ENGINE_VERSION}" \
+# Here-strings, not `printf | grep -q`: grep leaves at the first match, printf can then die of
+# SIGPIPE, and pipefail turns the match into a failure.
+grep -q "engine=${ENGINE_VERSION}" <<<"$OUT" \
   || die "the engine reported a version other than the pinned ${ENGINE_VERSION}"
-printf '%s\n' "$OUT" | grep -q 'rows=1000 sum=499500' \
+grep -q 'rows=1000 sum=499500' <<<"$OUT" \
   || die "the query returned the wrong answer"
 ok "query ran, engine reports the pinned ${ENGINE_VERSION}"
 
@@ -499,10 +501,10 @@ NONE_OUT="$("$JAVA" -cp "${JDBC_ONLY}${PATHSEP}${CONSUMER}/classes" -Dchdb.cache
 NONE_STATUS=$?
 set -e
 [ $NONE_STATUS -ne 0 ] || die "a driver with no platform package ran a query, which it must not"
-printf '%s\n' "$NONE_OUT" | grep -q "chdb-native-${PLATFORM}" \
+grep -q "chdb-native-${PLATFORM}" <<<"$NONE_OUT" \
   || die "the error does not name chdb-native-${PLATFORM}:
 ${NONE_OUT}"
-printf '%s\n' "$NONE_OUT" | grep -q '<artifactId>' \
+grep -q '<artifactId>' <<<"$NONE_OUT" \
   || die "the error does not show the dependency to add"
 ok "names chdb-native-${PLATFORM} and prints the dependency to add"
 printf '%s\n' "$NONE_OUT" | grep -A12 'No chDB native runtime' | sed 's/^/   | /'
@@ -521,18 +523,18 @@ set -e
 [ $WRONG_STATUS -ne 0 ] || die "the driver loaded a package for the wrong architecture"
 if [ "$OS" = windows ]; then
   # There is no package for Windows on ARM64 to name.
-  printf '%s\n' "$WRONG_OUT" | grep -q 'no native package for Windows on ARM64' \
+  grep -q 'no native package for Windows on ARM64' <<<"$WRONG_OUT" \
     || die "the error does not say that Windows on ARM64 is not supported:
 ${WRONG_OUT}"
   ok "says that there is no package for Windows on ARM64"
 else
-  printf '%s\n' "$WRONG_OUT" | grep -q "chdb-native-${OTHER_PLATFORM}" \
+  grep -q "chdb-native-${OTHER_PLATFORM}" <<<"$WRONG_OUT" \
     || die "the error does not name the package this machine needs (chdb-native-${OTHER_PLATFORM}):
 ${WRONG_OUT}"
   # The distinguishing half. Without it this message is identical to the "declared nothing"
   # one, and a consumer looking at chdb-native-${PLATFORM} in their POM is told to add a
   # dependency they can see is already there.
-  printf '%s\n' "$WRONG_OUT" | grep -q "The classpath does carry chdb-native-${PLATFORM}" \
+  grep -q "The classpath does carry chdb-native-${PLATFORM}" <<<"$WRONG_OUT" \
     || die "the error does not mention that chdb-native-${PLATFORM} is on the classpath, so it
 reads exactly like the no-package-at-all case:
 ${WRONG_OUT}"
@@ -584,7 +586,7 @@ step "Reading Arrow from the JAR in the local repository"
 ARROW_OUT="$("$JAVA" --add-opens=java.base/java.nio=ALL-UNNAMED \
   -cp "${ARROW_CP}${PATHSEP}${CONSUMER}/classes" -Dchdb.cache.dir="$CACHE" ArrowConsumer 2>&1)" \
   || die "the consumer could not read Arrow: ${ARROW_OUT}"
-printf '%s\n' "$ARROW_OUT" | grep -q 'arrow=42' \
+grep -q 'arrow=42' <<<"$ARROW_OUT" \
   || die "the Arrow consumer returned the wrong result: ${ARROW_OUT}"
 ok "Arrow reader returned 42 from the packaged JNI/engine pair"
 

@@ -168,12 +168,13 @@ Found: ${RPATHS}"
 ${DEPS}"
 elif [ "$OS" = windows ]; then
   DEPS="$(objdump -p "$SHIM" | grep 'DLL Name' || true)"
-  printf '%s\n' "$DEPS" | grep -q "$LIBNAME" \
+  # Here-strings: with pipefail, a printf that is cut off by grep -q hides the match.
+  grep -q "$LIBNAME" <<<"$DEPS" \
     || die "shim does not link ${LIBNAME}. Found:
 ${DEPS}"
   # A user's machine may not have the runtime of the compiler, and the JVM may already have
   # loaded another version of it.
-  if printf '%s\n' "$DEPS" | grep -Eiq 'msvcp|vcruntime|libstdc|libgcc|winpthread'; then
+  if grep -Eiq 'msvcp|vcruntime|libstdc|libgcc|winpthread' <<<"$DEPS"; then
     die "shim needs the DLL of a C++ runtime; it has to be linked statically. Found:
 ${DEPS}"
   fi
