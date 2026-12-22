@@ -5,9 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.BufferedReader;
-import java.io.IOException;
-import java.io.InputStreamReader;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -27,22 +24,6 @@ import org.junit.jupiter.api.Timeout;
  * the ones that end in an error.
  */
 class StreamingLifecycleIT extends NativeTestBase {
-
-    /** Resident set size in KB, from ps. Coarse, but enough to tell bounded from linear. */
-    private static long residentKb() throws IOException {
-        long pid = ProcessHandle.current().pid();
-        Process process =
-                new ProcessBuilder("ps", "-o", "rss=", "-p", Long.toString(pid))
-                        .redirectErrorStream(true)
-                        .start();
-        try (BufferedReader reader =
-                new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-            String line = reader.readLine();
-            return line == null ? -1 : Long.parseLong(line.trim());
-        } catch (NumberFormatException e) {
-            return -1;
-        }
-    }
 
     @Test
     @DisplayName("a result far larger than the heap reads in bounded memory")

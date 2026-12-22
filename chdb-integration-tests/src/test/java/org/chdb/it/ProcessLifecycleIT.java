@@ -560,7 +560,9 @@ class ProcessLifecycleIT extends NativeTestBase {
             "with spaces",
             "unicode-数据库-δεδομένα-🎉",
             // Long, but within the 255-byte per-component limit every filesystem here enforces.
-            "long-" + repeat("x", 180),
+            // On Windows the limit is 260 characters for the whole path, as java.exe does not
+            // declare longPathAware, and MergeTree adds about 90 of them.
+            "long-" + repeat("x", WINDOWS ? 60 : 180),
         };
 
         for (String name : names) {

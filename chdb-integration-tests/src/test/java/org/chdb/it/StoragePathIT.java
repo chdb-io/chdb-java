@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -198,7 +199,7 @@ class StoragePathIT extends NativeTestBase {
             statement.execute("CREATE TABLE IF NOT EXISTS ephemeral (x UInt8) ENGINE = Memory");
         }
         assertTrue(
-                !Files.exists(Path.of(":memory:")),
+                !new File(":memory:").exists(),
                 "a directory named ':memory:' was created in the working directory, which means"
                         + " --path=:memory: was passed to the engine");
     }
