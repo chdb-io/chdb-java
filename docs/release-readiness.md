@@ -186,7 +186,7 @@ that covers the numbers we actually publish.
 Not "an email has been sent", and not "Sonatype replied" — a refusal is a reply, and so is a
 request for more detail. Either of those leaves the release liable to be rejected at upload
 time, which is the thing this step exists to find out about in advance. If the answer is no,
-that is a real finding and the next question is what to do about ~510 MB in a release month,
+that is a real finding and the next question is what to do about ~640 MB in a release month,
 not whether to carry on.
 
 ### 3. Decide whose GPG key signs, generate it, and load the CI secrets
@@ -368,7 +368,7 @@ copies of a number is how that kind of error survives, which is why this file no
 them.
 
 The shape of the answer, from that section: release size is the only metric in play, we are
-around the 97th percentile on it in a release month and near the floor on the other two, and
+above the 97th percentile on it in a release month and near the floor on the other two, and
 what enforcement actually looks for is sustained rather than occasional usage — which an
 event-driven release every two to three months is not.
 
