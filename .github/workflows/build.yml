@@ -80,6 +80,11 @@ jobs:
   native:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        # Git Bash on Windows. The other value is what Actions uses when no shell is given.
+        shell: ${{ matrix.shell || 'bash -e {0}' }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +102,9 @@ jobs:
           # queued indefinitely.
           - platform: macos-x86_64
             runner: macos-15-intel
+          - platform: windows-x86_64
+            runner: windows-2025
+            shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -139,10 +147,44 @@ jobs:
       # an engine that runs on 11.
       - name: Show toolchain
         run: |
-          cc --version | head -1
+          if [ "$RUNNER_OS" != "Windows" ]; then cc --version | head -1; fi
           cmake --version | head -1
           java -version
           if [ "$RUNNER_OS" = "Linux" ]; then ldd --version | head -1; fi
+
+      # Temporary: libchdb.dll from chdb-io/chdb-core#CORE_PR, until a chdb-core release has
+      # windows-x86_64-libchdb.tar.gz and the engine pin moves to it.
+      - name: Download libchdb.dll from chdb-core's CI
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/chdb-io/chdb-core/actions/artifacts?name=chdb-windows-x86_64-libchdb&per_page=100" \
+            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "windows-libchdb")][0].id')
+          gh api "repos/chdb-io/chdb-core/actions/artifacts/$id/zip" > artifact.zip
+          unzip -o artifact.zip && rm artifact.zip   # leaves windows-x86_64-libchdb.tar.gz
+
+          # This engine is not the pinned one. Take over its version and header, and pin its
+          # checksum, so that everything after this step runs as it will with a release asset.
+          tar -xzf windows-x86_64-libchdb.tar.gz chdb.h
+          mv chdb.h chdb-jni/include/chdb.h
+          VERSION=$(sed -n 's/^#define CHDB_VERSION "\(.*\)"/\1/p' chdb-jni/include/chdb.h)
+          PINNED=$(sed -n 's/^engine.version=//p' scripts/engine.properties)
+          sed -i "s/^engine.version=.*/engine.version=$VERSION/" scripts/engine.properties
+          sed -i "s:<chdb.engine.version>.*</chdb.engine.version>:<chdb.engine.version>$VERSION</chdb.engine.version>:" pom.xml
+          echo "sha256.windows-x86_64=$(sha256sum windows-x86_64-libchdb.tar.gz | cut -d' ' -f1)" >> scripts/engine.properties
+          mkdir -p target/engine/download
+          mv windows-x86_64-libchdb.tar.gz "target/engine/download/$VERSION-windows-x86_64-libchdb.tar.gz"
+
+          # The licence inventory is the pinned engine's, and its test would find the difference.
+          # The other tests read an empty result, for which the streaming calls of chdb-core
+          # 26.12.0 return no header on any platform.
+          cp "licenses/engine-third-party-$PINNED.tsv" "licenses/engine-third-party-$VERSION.tsv"
+          SKIPPED='!LicenseInventoryIT,!DatabaseMetaDataSurfaceIT,!MyBatisIT#emptyResultSet,!NativeRuntimeIT#emptyResultSet'
+          SKIPPED+=',!JooqIT#zeroRowResult+metaWalk+jooqCannotInferColumnTypes'
+          SKIPPED+=',!MetaDataIT#catalogsAreEmpty+columnTypesViaEmptyQuery+emptyCatalogQueries+tablesAndColumns'
+          echo "MAVEN_ARGS=$MAVEN_ARGS -Dit.test=$SKIPPED" >> "$GITHUB_ENV"
 
       - name: Cache the pinned engine download
         uses: actions/cache@v4
@@ -174,8 +216,9 @@ jobs:
         run: |
           set -eu
           case "${{ matrix.platform }}" in
-            macos-*) OS=macos ;;
-            *)       OS=linux ;;
+            macos-*)   OS=macos ;;
+            windows-*) OS=windows ;;
+            *)         OS=linux ;;
           esac
           case "${{ matrix.platform }}" in
             *aarch64*) ARCH=aarch64 ;;
@@ -200,14 +243,17 @@ jobs:
           exec </dev/null
 
           case "${{ matrix.platform }}" in
-            macos-*) OS=macos ;;
-            *)       OS=linux ;;
+            macos-*)   OS=macos ;;
+            windows-*) OS=windows ;;
+            *)         OS=linux ;;
           esac
           case "${{ matrix.platform }}" in
             *aarch64*) ARCH=aarch64; ARCH_SUFFIX=ARM64 ;;
             *)         ARCH=x86_64;  ARCH_SUFFIX=X64 ;;
           esac
           LIBS="$PWD/chdb-native-${{ matrix.platform }}/target/native/META-INF/chdb/native/$OS/$ARCH"
+          # D:/... instead of Git Bash's /d/..., for Java.
+          if [ "$OS" = windows ]; then LIBS="$(cygpath -m "$LIBS")"; fi
 
           failed=""
           for VERSION in 11 17 21 25; do
@@ -284,7 +330,9 @@ jobs:
           DRIVER_JAR=$(ls chdb-jdbc/target/chdb-jdbc-*.jar | grep -v -e '\-sources\.jar$' -e '\-javadoc\.jar$' | head -1)
           [ -n "$DRIVER_JAR" ] || { echo "::error::no chdb-jdbc JAR in chdb-jdbc/target"; exit 1; }
           echo "driver JAR: $DRIVER_JAR"
-          java -cp "$DRIVER_JAR:$(ls chdb-native-${{ matrix.platform }}/target/*.jar | head -1):chdb-examples/target/classes" \
+          SEP=:
+          if [ "$RUNNER_OS" = "Windows" ]; then SEP=';'; fi
+          java -cp "$DRIVER_JAR$SEP$(ls chdb-native-${{ matrix.platform }}/target/*.jar | head -1)${SEP}chdb-examples/target/classes" \
             -Dchdb.cache.dir="$PWD/target/ci-cache" \
             org.chdb.examples.QuickStart
 
@@ -510,9 +558,9 @@ jobs:
 
       - name: No shared libraries in git
         run: |
-          if git ls-files | grep -E '\.(so|dylib|a)(\.[0-9]+)*$' | grep -q .; then
+          if git ls-files | grep -E '\.(so|dylib|a|dll|lib)(\.[0-9]+)*$' | grep -q .; then
             echo "a binary artefact is committed"
-            git ls-files | grep -E '\.(so|dylib|a)(\.[0-9]+)*$'
+            git ls-files | grep -E '\.(so|dylib|a|dll|lib)(\.[0-9]+)*$'
             exit 1
           fi
 

@@ -28,6 +28,10 @@ jobs:
   build:
     name: build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        # Git Bash on Windows. The other value is what Actions uses when no shell is given.
+        shell: ${{ matrix.shell || 'bash -e {0}' }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +44,9 @@ jobs:
             runner: macos-15
           - platform: macos-x86_64
             runner: macos-15-intel
+          - platform: windows-x86_64
+            runner: windows-2025
+            shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,14 +93,17 @@ jobs:
           set -eu
           exec </dev/null
           case '${{ matrix.platform }}' in
-            macos-*) OS=macos ;;
-            *)       OS=linux ;;
+            macos-*)   OS=macos ;;
+            windows-*) OS=windows ;;
+            *)         OS=linux ;;
           esac
           case '${{ matrix.platform }}' in
             *aarch64*) ARCH=aarch64 ;;
             *)         ARCH=x86_64 ;;
           esac
           LIBS="$PWD/chdb-native-${{ matrix.platform }}/target/native/META-INF/chdb/native/$OS/$ARCH"
+          # D:/... instead of Git Bash's /d/..., for Java.
+          if [ "$OS" = windows ]; then LIBS="$(cygpath -m "$LIBS")"; fi
           mvn $MAVEN_ARGS -pl chdb-arrow -am test \
             -Dchdb.arrow.it=true -Dchdb.library.path="$LIBS" \
             -DargLine=--add-opens=java.base/java.nio=ALL-UNNAMED \
@@ -109,7 +119,7 @@ jobs:
           cp "chdb-native-${{ matrix.platform }}/pom.xml" "maven/${{ matrix.platform }}/chdb-native-${{ matrix.platform }}.pom"
 
           # Build the pure-Java artifacts once. JAR ZIP timestamps differ across matrix jobs,
-          # so accepting four interchangeable copies would make the published bytes depend on
+          # so accepting five interchangeable copies would make the published bytes depend on
           # artifact download order.
           if [ '${{ matrix.platform }}' = linux-x86_64-gnu ]; then
             cp "chdb-jdbc/target/chdb-jdbc-${RC_VERSION}.jar" "maven/${{ matrix.platform }}/"
@@ -181,7 +191,7 @@ jobs:
             -DpomFile="$ARROW_POM" -DgeneratePom=false \
             -DrepositoryId=chdb-rc -Durl="$REPOSITORY_URL"
 
-          for platform in macos-aarch64 macos-x86_64 linux-x86_64-gnu linux-aarch64-gnu; do
+          for platform in macos-aarch64 macos-x86_64 linux-x86_64-gnu linux-aarch64-gnu windows-x86_64; do
             NATIVE_POM=$(find maven -name "chdb-native-${platform}.pom" -print -quit)
             NATIVE_JAR=$(find maven -name "chdb-native-${platform}-${RC_VERSION}.jar" -print -quit)
             # shellcheck disable=SC2086
