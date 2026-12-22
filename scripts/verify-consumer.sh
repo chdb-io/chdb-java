@@ -78,6 +78,7 @@ MVN_FLAGS=(--batch-mode --no-transfer-progress)
 case "$(uname -s)" in
   Darwin) HOST_OS=macos ;;
   Linux)  HOST_OS=linux ;;
+  MINGW*|MSYS*) HOST_OS=windows ;;
   *)      die "unsupported host OS $(uname -s)" ;;
 esac
 case "$(uname -m)" in
@@ -90,18 +91,32 @@ DEFAULT_PLATFORM="${HOST_OS}-${HOST_ARCH}"
 
 PLATFORM="${1:-$DEFAULT_PLATFORM}"
 case "$PLATFORM" in
-  macos-aarch64)     OS=macos; ARCH=aarch64; JNIEXT=dylib ;;
-  macos-x86_64)      OS=macos; ARCH=x86_64;  JNIEXT=dylib ;;
-  linux-x86_64-gnu)  OS=linux; ARCH=x86_64;  JNIEXT=so ;;
-  linux-aarch64-gnu) OS=linux; ARCH=aarch64; JNIEXT=so ;;
+  macos-aarch64)     OS=macos; ARCH=aarch64; JNINAME=libchdb_java_jni.dylib ;;
+  macos-x86_64)      OS=macos; ARCH=x86_64;  JNINAME=libchdb_java_jni.dylib ;;
+  linux-x86_64-gnu)  OS=linux; ARCH=x86_64;  JNINAME=libchdb_java_jni.so ;;
+  linux-aarch64-gnu) OS=linux; ARCH=aarch64; JNINAME=libchdb_java_jni.so ;;
+  windows-x86_64)    OS=windows; ARCH=x86_64; JNINAME=chdb_java_jni.dll ;;
   *) die "unknown platform '${PLATFORM}'" ;;
 esac
 [ "$OS" = "$HOST_OS" ] && [ "$ARCH" = "$HOST_ARCH" ] \
   || die "cannot run ${PLATFORM} on ${HOST_OS}-${HOST_ARCH}: the point of this script is to run a query."
 
+LIBNAME=libchdb.so
+PATHSEP=:
+PYTHON=python3
+if [ "$OS" = windows ]; then
+  LIBNAME=libchdb.dll
+  PATHSEP=';'
+  # Python for Windows installs no python3.exe.
+  PYTHON=python
+  # Git Bash rewrites the arguments of Windows programs that look like POSIX paths. Every path
+  # below is a Windows one already, and it would take this argument for a list of paths.
+  export MSYS2_ARG_CONV_EXCL='-DaltDeploymentRepository='
+fi
+
 MODULE="chdb-native-${PLATFORM}"
 STAGED="${ROOT}/${MODULE}/target/native/META-INF/chdb/native/${OS}/${ARCH}"
-[ -f "${STAGED}/libchdb.so" ] || die "${PLATFORM} is not staged (no ${STAGED}/libchdb.so).
+[ -f "${STAGED}/${LIBNAME}" ] || die "${PLATFORM} is not staged (no ${STAGED}/${LIBNAME}).
 Run: mvn -pl chdb-jdbc compile && scripts/build-native.sh ${PLATFORM}"
 
 # The other platform's coordinate, for the "declared the wrong one" case below.
@@ -124,6 +139,12 @@ VERSION="$(cd "$ROOT" && mvn "${MVN_FLAGS[@]}" -q -DforceStdout help:evaluate -D
 # every com.clickhouse.chdb artifact came from the consumer's own local repository compares paths as
 # strings, and would fail on that difference alone.
 WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/chdb-verify-consumer.XXXXXX")" && pwd)"
+REPO_URL="file://${WORK}/repository"
+if [ "$OS" = windows ]; then
+  # C:/... without 8.3 names, which is how Maven and Java print it once "\" is turned into "/".
+  WORK="$(cygpath -m -l "$WORK")"
+  REPO_URL="file:///${WORK}/repository"
+fi
 
 # Kept on failure, removed on success. The interesting failures here are a Maven deploy or a
 # dependency resolution that did not work, and both write their whole output to a log under
@@ -170,7 +191,7 @@ step "Deploying to a throwaway file:// repository"
     -pl ".,chdb-jdbc,chdb-arrow,${MODULE}" \
     -DskipTests \
     -Dmaven.install.skip=true \
-    -DaltDeploymentRepository="chdb-verify::file://${REPO}"
+    -DaltDeploymentRepository="chdb-verify::${REPO_URL}"
 ) > "${WORK}/deploy.log" 2>&1 || { tail -40 "${WORK}/deploy.log"; die "deploy to the file repository failed; see ${WORK}/deploy.log"; }
 
 # Every artifact a consumer needs has to be in there, POM included -- a jar with no POM
@@ -187,7 +208,7 @@ for internal in chdb-java-parent chdb-bom; do
   [ ! -e "${REPO}/com/clickhouse/chdb/${internal}" ] \
     || die "internal ${internal} must not be published"
 done
-python3 "${SCRIPT_DIR}/check-consumer-poms.py" --version "$VERSION" \
+"$PYTHON" "${SCRIPT_DIR}/check-consumer-poms.py" --version "$VERSION" \
   --modules chdb-jdbc chdb-arrow "$MODULE"
 ok "driver, Arrow and ${MODULE} have standalone POMs; no parent or BOM was published"
 
@@ -229,7 +250,7 @@ cat > "${CONSUMER}/pom.xml" <<EOF
   <repositories>
     <repository>
       <id>chdb-verify</id>
-      <url>file://${REPO}</url>
+      <url>${REPO_URL}</url>
       <releases><enabled>true</enabled></releases>
       <snapshots><enabled>true</enabled><updatePolicy>always</updatePolicy></snapshots>
     </repository>
@@ -288,7 +309,7 @@ EOF
     dependency:build-classpath -Dmdep.outputFile="${WORK}/cp.txt"
 ) > "${WORK}/resolve.log" 2>&1 || { tail -40 "${WORK}/resolve.log"; die "the consumer could not resolve its dependencies; see ${WORK}/resolve.log"; }
 
-CP="$(cat "${WORK}/cp.txt")"
+CP="$(tr '\\' / < "${WORK}/cp.txt")"
 ok "resolved with one platform dependency and no parent or BOM"
 for internal in chdb-java-parent chdb-bom; do
   [ ! -e "${CONSUMER_M2}/com/clickhouse/chdb/${internal}" ] \
@@ -302,7 +323,7 @@ esac
 # The point of the whole exercise: these bytes came out of a repository.
 # Split on the classpath separator rather than piping into a loop: a `die` inside a pipeline
 # runs in a subshell, so the failure would be reported and then ignored.
-IFS=':' read -r -a CP_ENTRIES <<< "$CP"
+IFS="$PATHSEP" read -r -a CP_ENTRIES <<< "$CP"
 for entry in "${CP_ENTRIES[@]}"; do
   case "$entry" in
     *com/clickhouse/chdb/*)
@@ -328,14 +349,14 @@ done
 # How the repository is recorded depends on the Maven version. Up to 3.9 it is the bare id,
 # `chdb-verify`. Maven 3.10 (resolver 2.0) records `<id>-<SHA-1 of the repository URL>`
 # instead -- measured, with 3.10.0 on the macOS runners: `chdb-verify-` followed by exactly
-# `printf '%s' "file://${REPO}" | sha1sum`. Both forms are accepted, and the second only with
+# `printf '%s' "$REPO_URL" | sha1sum`. Both forms are accepted, and the second only with
 # the hash of this run's own repository URL, so it is no looser than the first: a mirror has
 # neither the id nor the URL.
 sha1_of_string() {
   if command -v sha1sum >/dev/null 2>&1; then printf '%s' "$1" | sha1sum | cut -d' ' -f1
   else printf '%s' "$1" | shasum -a 1 | cut -d' ' -f1; fi
 }
-REPO_KEY_HURL="chdb-verify-$(sha1_of_string "file://${REPO}")"
+REPO_KEY_HURL="chdb-verify-$(sha1_of_string "$REPO_URL")"
 verify_chdb_provenance() {
   local provenance_lines=0 record line
   while IFS= read -r record; do
@@ -388,7 +409,7 @@ done
 [ -n "$JDBC_ONLY" ] \
   || die "chdb-jdbc is not on the consumer's classpath; the platform package did not pull it in.
 Classpath was:
-$(printf '%s' "$CP" | tr ':' '\n' | sed 's/^/  /')"
+$(printf '%s' "$CP" | tr "$PATHSEP" '\n' | sed 's/^/  /')"
 [ -s "$JDBC_ONLY" ] || die "the resolved chdb-jdbc jar is missing or empty: ${JDBC_ONLY}"
 ok "chdb-jdbc arrived transitively from ${MODULE}, from the local repository"
 printf '   as: %s\n' "$(basename "$JDBC_ONLY")"
@@ -431,7 +452,7 @@ step "Running a query against the JAR from the local repository"
 # it into a content-addressed cache and verify the checksums. That is the production path and
 # the one the reactor tests never take, because they point at target/native instead.
 set +e
-OUT="$("$JAVA" -cp "${CP}:${CONSUMER}/classes" \
+OUT="$("$JAVA" -cp "${CP}${PATHSEP}${CONSUMER}/classes" \
   -Dchdb.cache.dir="$CACHE" \
   Consumer 2>&1)"
 STATUS=$?
@@ -449,15 +470,15 @@ ok "query ran, engine reports the pinned ${ENGINE_VERSION}"
 # cache holds, and they are byte-identical to what build-native.sh staged. If the JAR round
 # trip or the unpack had mangled anything, the loader's own checksum gate would have failed
 # first -- this asserts the gate compared against the right bytes rather than trivially.
-UNPACKED_ENGINE="$(find "$CACHE" -name libchdb.so -type f | head -n1)"
-UNPACKED_JNI="$(find "$CACHE" -name "libchdb_java_jni.${JNIEXT}" -type f | head -n1)"
+UNPACKED_ENGINE="$(find "$CACHE" -name "$LIBNAME" -type f | head -n1)"
+UNPACKED_JNI="$(find "$CACHE" -name "$JNINAME" -type f | head -n1)"
 [ -n "$UNPACKED_ENGINE" ] || die "nothing was unpacked into ${CACHE}: the libraries did not come from the JAR"
 sha_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
-for pair in "${UNPACKED_ENGINE}:libchdb.so" "${UNPACKED_JNI}:libchdb_java_jni.${JNIEXT}"; do
-  unpacked="${pair%%:*}"; name="${pair##*:}"
+for pair in "${UNPACKED_ENGINE}:${LIBNAME}" "${UNPACKED_JNI}:${JNINAME}"; do
+  unpacked="${pair%:*}"; name="${pair##*:}"
   expected="$(awk -v n="$name" '$2 == n {print $1}' "${STAGED}/sha256sums.txt")"
   actual="$(sha_of "$unpacked")"
   [ "$expected" = "$actual" ] || die "${name} unpacked from the JAR differs from the staged file
@@ -474,7 +495,7 @@ step "Declaring no platform package"
 # makes when they copy a one-line dependency snippet, so the message has to name the coordinate
 # for the machine they are on.
 set +e
-NONE_OUT="$("$JAVA" -cp "${JDBC_ONLY}:${CONSUMER}/classes" -Dchdb.cache.dir="$CACHE" Consumer 2>&1)"
+NONE_OUT="$("$JAVA" -cp "${JDBC_ONLY}${PATHSEP}${CONSUMER}/classes" -Dchdb.cache.dir="$CACHE" Consumer 2>&1)"
 NONE_STATUS=$?
 set -e
 [ $NONE_STATUS -ne 0 ] || die "a driver with no platform package ran a query, which it must not"
@@ -493,23 +514,31 @@ step "Declaring the wrong platform package"
 # takes exactly the branch it would on a real ${OTHER_PLATFORM} machine with a
 # chdb-native-${PLATFORM} JAR on its classpath.
 set +e
-WRONG_OUT="$("$JAVA" -cp "${CP}:${CONSUMER}/classes" \
+WRONG_OUT="$("$JAVA" -cp "${CP}${PATHSEP}${CONSUMER}/classes" \
   -Dos.arch="${OTHER_ARCH}" -Dchdb.cache.dir="$CACHE" Consumer 2>&1)"
 WRONG_STATUS=$?
 set -e
 [ $WRONG_STATUS -ne 0 ] || die "the driver loaded a package for the wrong architecture"
-printf '%s\n' "$WRONG_OUT" | grep -q "chdb-native-${OTHER_PLATFORM}" \
-  || die "the error does not name the package this machine needs (chdb-native-${OTHER_PLATFORM}):
+if [ "$OS" = windows ]; then
+  # There is no package for Windows on ARM64 to name.
+  printf '%s\n' "$WRONG_OUT" | grep -q 'no native package for Windows on ARM64' \
+    || die "the error does not say that Windows on ARM64 is not supported:
 ${WRONG_OUT}"
-# The distinguishing half. Without it this message is identical to the "declared nothing"
-# one, and a consumer looking at chdb-native-${PLATFORM} in their POM is told to add a
-# dependency they can see is already there.
-printf '%s\n' "$WRONG_OUT" | grep -q "The classpath does carry chdb-native-${PLATFORM}" \
-  || die "the error does not mention that chdb-native-${PLATFORM} is on the classpath, so it
+  ok "says that there is no package for Windows on ARM64"
+else
+  printf '%s\n' "$WRONG_OUT" | grep -q "chdb-native-${OTHER_PLATFORM}" \
+    || die "the error does not name the package this machine needs (chdb-native-${OTHER_PLATFORM}):
+${WRONG_OUT}"
+  # The distinguishing half. Without it this message is identical to the "declared nothing"
+  # one, and a consumer looking at chdb-native-${PLATFORM} in their POM is told to add a
+  # dependency they can see is already there.
+  printf '%s\n' "$WRONG_OUT" | grep -q "The classpath does carry chdb-native-${PLATFORM}" \
+    || die "the error does not mention that chdb-native-${PLATFORM} is on the classpath, so it
 reads exactly like the no-package-at-all case:
 ${WRONG_OUT}"
-ok "names chdb-native-${OTHER_PLATFORM}, and says which package is on the classpath instead"
-printf '%s\n' "$WRONG_OUT" | grep -A6 'No chDB native runtime' | sed 's/^/   | /'
+  ok "names chdb-native-${OTHER_PLATFORM}, and says which package is on the classpath instead"
+  printf '%s\n' "$WRONG_OUT" | grep -A6 'No chDB native runtime' | sed 's/^/   | /'
+fi
 
 # ---------------------------------------------------------------- 5. the separate Arrow dependency graph
 
@@ -520,7 +549,7 @@ step "Resolving Arrow as an optional dependency"
     dependency:build-classpath -Dmdep.outputFile="${WORK}/cp-arrow.txt"
 ) > "${WORK}/resolve-arrow.log" 2>&1 \
   || { tail -40 "${WORK}/resolve-arrow.log"; die "the Arrow consumer could not resolve its dependencies"; }
-ARROW_CP="$(cat "${WORK}/cp-arrow.txt")"
+ARROW_CP="$(tr '\\' / < "${WORK}/cp-arrow.txt")"
 case "$ARROW_CP" in
   *"/com/clickhouse/chdb/chdb-arrow/"*.jar*) ;;
   *) die "chdb-arrow is not on the optional consumer classpath from the file repository" ;;
@@ -553,7 +582,7 @@ EOF
 "$JAVAC" -cp "$ARROW_CP" -d "${CONSUMER}/classes" "${CONSUMER}/src/ArrowConsumer.java"
 step "Reading Arrow from the JAR in the local repository"
 ARROW_OUT="$("$JAVA" --add-opens=java.base/java.nio=ALL-UNNAMED \
-  -cp "${ARROW_CP}:${CONSUMER}/classes" -Dchdb.cache.dir="$CACHE" ArrowConsumer 2>&1)" \
+  -cp "${ARROW_CP}${PATHSEP}${CONSUMER}/classes" -Dchdb.cache.dir="$CACHE" ArrowConsumer 2>&1)" \
   || die "the consumer could not read Arrow: ${ARROW_OUT}"
 printf '%s\n' "$ARROW_OUT" | grep -q 'arrow=42' \
   || die "the Arrow consumer returned the wrong result: ${ARROW_OUT}"

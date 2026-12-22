@@ -13,10 +13,15 @@
 #     META-INF/licenses/
 #     META-INF/sbom/
 #
+# On Windows the libraries are libchdb.dll and chdb_java_jni.dll.
+#
 # Usage:
 #   scripts/build-native.sh <platform-id> [--local-engine <path/to/libchdb.so>]
 #
-# platform-id: macos-aarch64 macos-x86_64 linux-x86_64-gnu linux-aarch64-gnu
+# platform-id: macos-aarch64 macos-x86_64 linux-x86_64-gnu linux-aarch64-gnu windows-x86_64
+#
+# On Windows run it in Git Bash. It needs CMake and Visual Studio (MSVC), and objdump on PATH,
+# which comes with MinGW.
 #
 # Cross-compiling is not attempted: each platform package is built on its own platform in CI.
 # The script refuses a platform id that does not match the machine it is running on, because a
@@ -67,7 +72,12 @@ done
 case "$(uname -s)" in
   Darwin) HOST_OS=macos ;;
   Linux)  HOST_OS=linux ;;
-  *)      die "unsupported host OS $(uname -s); V1 builds on Linux and macOS only" ;;
+  MINGW*|MSYS*)
+    HOST_OS=windows
+    # D:/... instead of /d/..., for the paths that CMake gets.
+    ROOT="$(cygpath -m "$ROOT")"
+    ;;
+  *)      die "unsupported host OS $(uname -s); V1 builds on Linux, macOS and Windows only" ;;
 esac
 case "$(uname -m)" in
   arm64|aarch64) HOST_ARCH=aarch64 ;;
@@ -80,6 +90,7 @@ case "$PLATFORM" in
   macos-x86_64)      OS=macos; ARCH=x86_64;  MODULE=chdb-native-macos-x86_64 ;;
   linux-x86_64-gnu)  OS=linux; ARCH=x86_64;  MODULE=chdb-native-linux-x86_64-gnu ;;
   linux-aarch64-gnu) OS=linux; ARCH=aarch64; MODULE=chdb-native-linux-aarch64-gnu ;;
+  windows-x86_64)    OS=windows; ARCH=x86_64; MODULE=chdb-native-windows-x86_64 ;;
   *) die "unknown platform '${PLATFORM}'" ;;
 esac
 
@@ -123,6 +134,9 @@ if [ "$OS" = macos ]; then
   # building, and CMake cannot -- CMAKE_HOST_SYSTEM_PROCESSOR is still empty at the point the
   # target has to be fixed.
   CMAKE_EXTRA+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=$(prop "deployment.target.${PLATFORM}")")
+elif [ "$OS" = windows ]; then
+  # The default generator is Visual Studio, whose build type is chosen when building.
+  CMAKE_EXTRA+=(-A x64)
 fi
 cmake -S "${ROOT}/chdb-jni" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -130,9 +144,10 @@ cmake -S "${ROOT}/chdb-jni" -B "$BUILD_DIR" \
   -DCHDB_ENGINE_VERSION="$ENGINE_VERSION" \
   -DCHDB_JNI_HEADER_DIR="$HEADER_DIR" \
   "${CMAKE_EXTRA[@]}"
-cmake --build "$BUILD_DIR" --parallel
+cmake --build "$BUILD_DIR" --config RelWithDebInfo --parallel
 
 SHIM="${BUILD_DIR}/${JNINAME}"
+[ "$OS" != windows ] || SHIM="${BUILD_DIR}/RelWithDebInfo/${JNINAME}"
 [ -f "$SHIM" ] || die "cmake did not produce ${SHIM}"
 
 # ---------------------------------------------------------------- dynamic-linkage checks
@@ -151,6 +166,17 @@ Found: ${RPATHS}"
   printf '%s\n' "$DEPS" | grep -q "@rpath/${LIBNAME}" \
     || die "shim does not reference @rpath/${LIBNAME}. Found:
 ${DEPS}"
+elif [ "$OS" = windows ]; then
+  DEPS="$(objdump -p "$SHIM" | grep 'DLL Name' || true)"
+  printf '%s\n' "$DEPS" | grep -q "$LIBNAME" \
+    || die "shim does not link ${LIBNAME}. Found:
+${DEPS}"
+  # A user's machine may not have the runtime of the compiler, and the JVM may already have
+  # loaded another version of it.
+  if printf '%s\n' "$DEPS" | grep -Eiq 'msvcp|vcruntime|libstdc|libgcc|winpthread'; then
+    die "shim needs the DLL of a C++ runtime; it has to be linked statically. Found:
+${DEPS}"
+  fi
 else
   DEPS="$(objdump -p "$SHIM" | grep NEEDED || true)"
   RUNPATH="$(objdump -p "$SHIM" | awk '/RUNPATH|RPATH/{print $2}')"
@@ -280,12 +306,25 @@ if [ "$OS" = linux ]; then
     printf 'build-native: debug symbols split to target/debug-symbols/%s\n' "$PLATFORM"
   fi
 fi
+if [ "$OS" = windows ]; then
+  mkdir -p "${ROOT}/target/debug-symbols/${PLATFORM}"
+  cp -f "${SHIM%.dll}.pdb" "${ROOT}/target/debug-symbols/${PLATFORM}/"
+fi
 
 GIT_COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || printf 'unknown')"
 BINDING_REVISION="$(sed -n 's:.*<chdb.binding.revision>\(.*\)</chdb.binding.revision>.*:\1:p' "${ROOT}/pom.xml" | head -n1)"
 JNI_ABI="$(sed -n 's:.*<chdb.jni.abi.version>\(.*\)</chdb.jni.abi.version>.*:\1:p' "${ROOT}/pom.xml" | head -n1)"
 JAVA_API="$(sed -n 's:.*<chdb.java.api.version>\(.*\)</chdb.java.api.version>.*:\1:p' "${ROOT}/pom.xml" | head -n1)"
 ENGINE_SOURCE="$(sed -n 's/^engine.source=//p' "${ENGINE_DIR}/engine.source" | head -n1)"
+
+if [ "$OS" = windows ]; then
+  # From CMake: a cc on PATH would be MinGW, not the compiler that built the shim.
+  TOOLCHAIN="$(sed -n -e 's/^set(CMAKE_CXX_COMPILER_ID "\(.*\)")/\1/p' \
+    -e 's/^set(CMAKE_CXX_COMPILER_VERSION "\(.*\)")/\1/p' \
+    "${BUILD_DIR}"/CMakeFiles/*/CMakeCXXCompiler.cmake | paste -sd' ' -)"
+else
+  TOOLCHAIN="$(cc --version 2>/dev/null | head -n1 || printf 'unknown')"
+fi
 
 ENGINE_SHA="$(sha256_of "${NATIVE_DIR}/${LIBNAME}")"
 JNI_SHA="$(sha256_of "${NATIVE_DIR}/${JNINAME}")"
@@ -311,10 +350,11 @@ platform.libc=$([ "$OS" = linux ] && printf 'gnu' || printf 'system')
 platform.min.glibc=${GLIBC_FLOOR}
 platform.min.glibcxx=${GLIBCXX_FLOOR}
 platform.min.macos=$([ "$OS" = macos ] && printf '%s' "${SHIM_MINOS:-}" || printf '')
+platform.min.windows=$([ "$OS" = windows ] && printf '10.0.14393' || printf '')
 build.commit=${GIT_COMMIT}
 build.host.os=$(uname -s)
 build.host.release=$(uname -r)
-build.toolchain=$(cc --version 2>/dev/null | head -n1 || printf 'unknown')
+build.toolchain=${TOOLCHAIN}
 build.cmake=$(cmake --version | head -n1)
 EOF
 
@@ -386,7 +426,7 @@ else
 
       Authoritative notices are the ones shipped with the engine release:
       https://github.com/chdb-io/chdb-core/releases/tag/$(prop engine.tag)"
-  ENGINE_CLOSING="The same libchdb.so is redistributed by chDB's PyPI and npm packages, so the redistribution
+  ENGINE_CLOSING="The same engine is redistributed by chDB's PyPI and npm packages, so the redistribution
 position on the components above is not specific to the Java packaging. docs/publishing.md
 records what still needs confirming before a non-snapshot release."
 fi

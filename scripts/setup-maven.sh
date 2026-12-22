@@ -10,6 +10,11 @@ MAVEN_SHA512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb83
 : "${RUNNER_TEMP:?RUNNER_TEMP must identify the runner temporary directory}"
 : "${GITHUB_PATH:?GITHUB_PATH must identify the Actions path file}"
 
+# Actions passes Windows paths on Windows. GNU tar takes the "D:" of one for a remote host.
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  RUNNER_TEMP="$(cygpath -u "$RUNNER_TEMP")"
+fi
+
 MAVEN_SETUP_DIR="$(mktemp -d "${RUNNER_TEMP%/}/chdb-maven.XXXXXX")"
 MAVEN_ARCHIVE="$MAVEN_SETUP_DIR/apache-maven-$MAVEN_VERSION-bin.tar.gz"
 MAVEN_URL="https://archive.apache.org/dist/maven/maven-3/$MAVEN_VERSION/binaries/apache-maven-$MAVEN_VERSION-bin.tar.gz"
@@ -32,4 +37,7 @@ fi
 tar -xzf "$MAVEN_ARCHIVE" -C "$MAVEN_SETUP_DIR"
 MAVEN_BIN="$MAVEN_SETUP_DIR/apache-maven-$MAVEN_VERSION/bin"
 "$MAVEN_BIN/mvn" --version
+if [ "${RUNNER_OS:-}" = Windows ]; then
+  MAVEN_BIN="$(cygpath -w "$MAVEN_BIN")"
+fi
 printf '%s\n' "$MAVEN_BIN" >> "$GITHUB_PATH"
