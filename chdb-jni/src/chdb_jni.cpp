@@ -1542,22 +1542,19 @@ private:
 namespace
 {
 
-struct AttachedThread
+// Windows calls this without the loader lock. A thread_local object's destructor would hold it, as
+// everything a DLL runs at a thread's exit does, and a detach under that lock can deadlock: it
+// waits for a garbage collection in progress, which may be waiting for a worker thread that cannot
+// start before the lock is free.
+void WINAPI detachAtThreadExit(void * vm)
 {
-    JavaVM * vm = nullptr;
-
-    ~AttachedThread()
-    {
-        if (vm != nullptr)
-            vm->DetachCurrentThread();
-    }
-};
-
-thread_local AttachedThread t_attached_thread;
+    static_cast<JavaVM *>(vm)->DetachCurrentThread();
+}
 
 void detachWhenThreadExits(JavaVM * vm)
 {
-    t_attached_thread.vm = vm;
+    static const DWORD slot = FlsAlloc(detachAtThreadExit);
+    FlsSetValue(slot, vm);
 }
 
 // chDB names its threads with SetThreadDescription. Windows 10 1607 exports the counterpart only
