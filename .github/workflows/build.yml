@@ -152,7 +152,7 @@ jobs:
           java -version
           if [ "$RUNNER_OS" = "Linux" ]; then ldd --version | head -1; fi
 
-      # Temporary: libchdb.dll from chdb-io/chdb-core#CORE_PR, until a chdb-core release has
+      # Temporary: libchdb.dll from chdb-io/chdb-core#396, until a chdb-core release has
       # windows-x86_64-libchdb.tar.gz and the engine pin moves to it.
       - name: Download libchdb.dll from chdb-core's CI
         if: runner.os == 'Windows'
@@ -163,7 +163,7 @@ jobs:
           id=$(gh api "repos/chdb-io/chdb-core/actions/artifacts?name=chdb-windows-x86_64-libchdb&per_page=100" \
             --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "windows-libchdb")][0].id')
           gh api "repos/chdb-io/chdb-core/actions/artifacts/$id/zip" > artifact.zip
-          unzip -o artifact.zip && rm artifact.zip   # leaves windows-x86_64-libchdb.tar.gz
+          7z x -y artifact.zip && rm artifact.zip   # leaves windows-x86_64-libchdb.tar.gz
 
           # This engine is not the pinned one. Take over its version and header, and pin its
           # checksum, so that everything after this step runs as it will with a release asset.
@@ -310,9 +310,10 @@ jobs:
           # Every file the loader reads has to be there, and the licences and SBOM the plan
           # requires must ship with it.
           #
-          # Not `unzip -l | grep -q`: grep leaves at the first match, unzip can then die of
-          # SIGPIPE, and the Windows shell runs with pipefail.
-          LISTING=$(unzip -l "$JAR")
+          # `jar`, because Git Bash has no unzip. Not in a pipe into `grep -q`: grep leaves at
+          # the first match, the writer can then die of SIGPIPE, and the Windows shell runs with
+          # pipefail.
+          LISTING=$(jar tf "$JAR")
           for entry in manifest.properties sha256sums.txt; do
             grep -q "$entry" <<<"$LISTING" || { echo "missing $entry"; exit 1; }
           done
