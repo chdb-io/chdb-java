@@ -227,9 +227,9 @@ The published percentiles:
 
 Ours, measured rather than estimated:
 
-- **Release size ≈ 640 MB** in any month we release. The five native packages are
-  98 + 114 + 129 + 166 MB and 127 MB for Windows — each jar tracks its engine tarball almost
-  exactly — plus ~6 MB of driver javadoc and ~1 MB of everything else.
+- **Release size ≈ 670 MB** in any month we release. The five native packages are
+  104 + 121 + 148 + 166 MB with chdb-core 26.12 and 126 MB for Windows — each jar tracks its
+  engine tarball almost exactly — plus ~6 MB of driver javadoc and ~1 MB of everything else.
 - **File count ≈ 110.** Seven artifacts × (jar, sources, javadoc, pom) × (file + `.asc` + `.sha1`
   + `.md5`). Below even the 90th percentile of 1,167.
 - **Release count: 1.**
@@ -245,7 +245,7 @@ What cadence does change is the thing enforcement actually looks at. Sonatype's 
 > sustained basis
 
 and the exception form asks specifically "whether usage is sustained, occasional, or
-event-driven". A ~640 MB release every two to three months, with nothing in between, is the
+event-driven". A ~670 MB release every two to three months, with nothing in between, is the
 textbook occasional pattern rather than a sustained one. That is the case to make, and it is a
 much better case than a smoothed average would have been.
 
@@ -258,7 +258,7 @@ real numbers at <https://central.sonatype.com/publishing/usage>, then mail
   size is a ~326 MB prebuilt native library per platform and cannot meaningfully be reduced
 - the publishing pattern: event-driven, one release every two to three months, tracking chDB
   engine releases
-- what we are asking for: a release-size threshold that accommodates ~640 MB in a release month
+- what we are asking for: a release-size threshold that accommodates ~670 MB in a release month
 
 **Confirm rather than assume:** from 1 October 2026 artifacts of a *commercial nature* require
 Publisher Pro regardless of volume. Whether chDB counts is for whoever owns the relationship.
