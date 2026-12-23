@@ -21,25 +21,18 @@ sixteen-way result above describes 26.7.0; 26.11.1 also passed the main branch J
 11/17/21/25 platform matrix before tagging.
 
 This development branch now targets **26.11.2-rc.3**, a chdb-core **pre-release** that adds the
-scalar function ABI, so §4.3 applies again: only `1.2.0-rc.<n>` versions can be cut from it, and
-a stable core has to be pinned before `1.2.0`. It needs its own five-platform CI matrix.
+scalar function ABI. It needs its own five-platform CI matrix.
 
-26.7.3 is a **stable** chdb-core release, which cleared the [work plan §4.3
-](../CHDB_JAVA_V1_WORK_PLAN.md) bar that 26.7.2-rc.2 could not: a binding built on an engine
-pre-release is not suitable for V1 GA, so the RC baseline was itself a release
-blocker. It also carries chdb-core #224, the fix for the signal-handler window reported as
-chdb-core #221 — `scripts/run-signal-window-test.sh measure` reports zero on it, against 688,
-613 and 724 on 26.7.2-rc.2.
+26.7.3 is a **stable** chdb-core release. It carries chdb-core #224, the fix for the
+signal-handler window reported as chdb-core #221 — `scripts/run-signal-window-test.sh measure`
+reports zero on it, against 688, 613 and 724 on 26.7.2-rc.2.
 
 26.11.0-rc.1 is a chdb-core **pre-release** again, pinned to validate the ClickHouse 26.11
-baseline ahead of the stable v26.11.1, so the same §4.3 rule applies to it: only `-rc.<n>`
-versions can be cut while it is the baseline, and the stable release has to be pinned before
-the first Java GA. The signal-handler fix holds on it — `measure` reports zero and `stress` survives 6 of
-6 on Linux x86_64.
+baseline ahead of the stable v26.11.1. The signal-handler fix holds on it — `measure` reports
+zero and `stress` survives 6 of 6 on Linux x86_64.
 
-26.11.0-rc.2 is the same baseline plus chdb-core #312, a pre-release too, so nothing about
-§4.3 changes: `1.0.0-rc.2` is cut from it, `1.0.0-rc.1` stays on 26.7.3, and v26.11.1
-has to be pinned before the first stable Java version (now planned as `1.1.0`). The signal-handler fix holds on it too: `measure` reports
+26.11.0-rc.2 is the same baseline plus chdb-core #312, a pre-release too: `1.0.0-rc.2` is cut
+from it, `1.0.0-rc.1` stays on 26.7.3. The signal-handler fix holds on it too: `measure` reports
 zero and `stress` survives 6 of 6 on Linux x86_64.
 
 26.11.0-rc.3 includes chdb-core #323's Arrow registration-schema and failed array-wrapper

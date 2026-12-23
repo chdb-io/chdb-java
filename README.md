@@ -54,9 +54,7 @@ native pairs; the published macOS arm64 artifact was independently consumed from
   *pre-release*, pinned for its scalar function ABI. Java `1.1.0-rc.1` and `1.1.0` use stable
   core `26.11.1`; the older `1.0.0-rc.2` uses `26.11.0-rc.2`. The C ABI is version-locked, so
   the driver refuses to run against a different engine build rather than risking a
-  struct-layout mismatch. A binding on an engine RC is itself an RC, so only `1.2.0-rc.<n>`
-  versions can be cut from this branch until a stable core is pinned
-  ([work plan §4.3](CHDB_JAVA_V1_WORK_PLAN.md)).
+  struct-layout mismatch.
 - **Not supported:** Windows on ARM64, musl (Alpine), 32-bit, GraalVM Native Image, Android.
 
 ## Installing
