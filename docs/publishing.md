@@ -271,8 +271,9 @@ Apache-2.0, `LICENSE` in the repository, declared in the POM. Nothing to do.
 ### The redistributed engine
 
 Each platform package ships a ~326 MB `libchdb.so` verbatim from a chdb-core release. It
-statically links ClickHouse and **1038 third-party components** on v26.11.2-rc.3 (1081 on
-v26.11.1 and v26.11.0-rc.3; 1082 on v26.11.0-rc.1/rc.2; 968 through v26.7.3).
+statically links ClickHouse and **863 third-party components** on v26.12.1-rc.1 (1038 on
+v26.11.2-rc.3; 1081 on v26.11.1 and v26.11.0-rc.3; 1082 on v26.11.0-rc.1/rc.2; 968 through
+v26.7.3).
 
 That number, and the licence of each one, comes from the engine itself:
 
@@ -329,30 +330,62 @@ permissive, apart from two `Third-party notices` entries pointing at the
 `THIRD_PARTY_NOTICES` files of `mongo-c-driver` and `zxc`, both components that were already
 there under Apache and BSD. One copyleft entry left: the MPL-2.0 `webpki-roots-0.26.1` is no
 longer vendored, and the `webpki-roots` 1.0.x copies that remain are CDLA-Permissive-2.0. The
-copyleft set below is therefore ten, down from eleven.
+copyleft set was therefore ten, down from eleven.
+
+The eighth, for the v26.12.1-rc.1 pre-release, has 863 entries, from its Windows x86_64 release
+binary. The Linux x86_64 binary of v26.12.0 gives the same file, and the other three v26.12.0
+binaries hold the same licence paths. 194 component names left and 40 arrived, every arrival
+under a permissive licence. ClickHouse 26.12 replaced many C and C++ libraries with its own code
+(`xz`, `zlib-ng`, `librdkafka`, `mariadb-connector-c` and others) and dropped Rust crates
+(`skim`, `wasmi`, the `ort` and `openvino` families and others). Seven copyleft entries left with
+them, so the copyleft set below is three.
+
+**What the inventory leaves out.** `system.licenses` lists the directories in `contrib` that have
+a licence file, the vendored Rust crates, Poco, and two libraries whose code was adapted into the
+engine's sources, `replxx` and `sqids-blocklist`. A search of the v26.12.1-rc.1 sources for other
+notices found code and data that it does not list. New since v26.11.2-rc.3:
+
+- the English LemmaGen model of `lemmatize()`, under **CC BY-SA 4.0**
+  (`src/Interpreters/LemmatizerModels`). It is in the binaries of all five platforms;
+- a port of `libdeflate` (MIT, `src/IO/Deflate`), which the previous inventory listed as a
+  library;
+- code derived from the `minlz` crate (Apache-2.0, `src/Compression/MinLZ*`), with a histogram by
+  Harold Aptroot (MIT);
+- in `libchdb.dll` only, the mingw-w64 runtime and winpthreads, which are linked statically.
+
+There before: small pieces under `base`, such as musl, `pcg-random`, `widechar_width` and `itoa`,
+and `ulid-c` and `consistent-hashing` in `contrib`, all without a copyleft licence.
+
+The licence README in each package names the new ones. The right place for all of them is
+`system.licenses` itself, or a notice file in the engine's archive: that is a request for
+chdb-core and ClickHouse.
 
 ### The one open question
 
 Reading the inventory rather than guessing at it: most components are permissive, and several
 that a filename scan calls GPL are dual licensed with the permissive half in force — `zstd` is
-BSD-3, `rocksdb` is Apache-2.0, `liburing` is MIT, `ittapi` is `GPL-2.0-only OR BSD-3-Clause`.
+BSD-3, `rocksdb` is Apache-2.0, `liburing` is MIT, `r-efi` is
+`MIT OR Apache-2.0 OR LGPL-2.1-or-later`.
 
-Ten carry a copyleft licence with no permissive alternative, in two families:
+Three carry a copyleft licence with no permissive alternative, in two families:
 
 ```
-lemmagen-c   libgsasl   libssh   mariadb-connector-c   xz                    (LGPL)
-cbindgen   defer-drop   fortanix-sgx-abi   shuffling-allocator   timer       (MPL-2.0)
+libssh                          (LGPL)
+cbindgen   fortanix-sgx-abi     (MPL-2.0)
 ```
+
+The LemmaGen model, which the inventory does not list, is a fourth case: CC BY-SA 4.0 asks for
+attribution, and for the same licence on a changed model.
 
 LGPL carries obligations under **static** linking that it does not under dynamic, and
 `libchdb.so` links everything statically — its only shared dependencies are `libc`, `libm`,
 `libdl`, `librt`, `libpthread` and the loader. MPL-2.0 is weaker: file-level copyleft, with no
 relinking requirement, so the obligation is to offer the source of any modified MPL file.
 
-Several of the MPL components are plainly build-time Rust tooling — `cbindgen` generates
+Both MPL components are plainly build-time Rust tooling — `cbindgen` generates
 headers, `fortanix-sgx-abi` is for SGX enclaves — and are unlikely to be in a chDB build at
-all. But *unlikely* is not *established*, which is the same problem as with the LGPL five:
-whether any of the ten is actually in the binary cannot be settled from the binary. It is
+all. But *unlikely* is not *established*, which is the same problem as with `libssh`:
+whether any of the three is actually in the binary cannot be settled from the binary. It is
 stripped to 582 dynamic symbols and links statically. `nm` finds no `ssh_`, `mysql_`, `numa_`,
 `lzma_` or `gsasl_` symbols, which proves nothing either way. That question belongs to the
 engine build configuration.
@@ -362,12 +395,12 @@ and npm by chdb-io. Whatever notice and offer-of-source obligations attach, atta
 So the task is to **inherit and verify**, not to derive an answer here:
 
 1. Ask chdb-core maintainers for the notice bundle their PyPI and npm releases ship, and the
-   position taken on the five LGPL components. If there is one, mirror it.
+   position taken on `libssh` and the LemmaGen model. If there is one, mirror it.
 2. If there is not, that is a finding about all three distributions, and should be raised as
    such rather than solved inside this repository.
 
-`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those ten, so an
-eleventh appearing in a future engine fails CI rather than shipping unnoticed — as does one
+`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those three, so a
+fourth appearing in a future engine fails CI rather than shipping unnoticed — as does one
 leaving, which is how the removals of `numactl` and the MPL-2.0 `webpki-roots` surfaced. It
 matches a copyleft *family* pattern —
 AGPL, GPL, LGPL, MPL, EPL, CDDL, CPL, OSL, SSPL, EUPL, CeCILL, QPL — and then subtracts an
@@ -426,7 +459,7 @@ Each step can invalidate the next, so:
 | `com.clickhouse.chdb` namespace permission | ClickHouse Central workspace admin | required before stable release |
 | Sonatype account and portal token | any maintainer | no |
 | A publishing-limit exception | Sonatype support | yes, if the numbers need it |
-| **Position on the ten copyleft components** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
+| **Position on the three copyleft components and the LemmaGen model** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
 | Whether chDB is "commercial" for Central | whoever owns the Sonatype relationship | yes |
 
 ---

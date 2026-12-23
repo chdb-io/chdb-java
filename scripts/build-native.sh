@@ -396,6 +396,14 @@ else
   fi
   cp "$INVENTORY" "${STAGE}/META-INF/licenses/engine-third-party.tsv"
   INVENTORY_COUNT=$(wc -l < "$INVENTORY" | tr -d ' ')
+  ENGINE_RUNTIME=""
+  if [ "$OS" = windows ]; then
+    ENGINE_RUNTIME="
+
+      libchdb.dll also links the mingw-w64 runtime and winpthreads statically. Their
+      notices are in https://github.com/mingw-w64/mingw-w64, in the directory
+      COPYING.MinGW-w64-runtime and in mingw-w64-libraries/winpthreads/COPYING."
+  fi
   ENGINE_PROVENANCE="redistributed verbatim from the chdb-io/chdb-core release
       ${ENGINE_VERSION}, which is itself Apache-2.0. It statically links ClickHouse
       (Apache-2.0).
@@ -410,20 +418,30 @@ else
 
       Most entries are permissively licensed, and several that a filename scan would call
       GPL are dual licensed with the permissive half in force: zstd is BSD-3, rocksdb is
-      Apache-2.0, liburing is MIT, ittapi is BSD-3-Clause. Ten carry a copyleft licence
-      with no permissive alternative:
+      Apache-2.0, liburing is MIT. Three carry a copyleft licence with no permissive
+      alternative:
 
-          lemmagen-c, libgsasl, libssh, mariadb-connector-c, xz            (LGPL)
+          libssh                                                           (LGPL)
 
-          cbindgen, defer-drop, fortanix-sgx-abi, shuffling-allocator,
-          timer                                                            (MPL-2.0)
+          cbindgen, fortanix-sgx-abi                                       (MPL-2.0)
 
       MPL-2.0 is file-level copyleft and its obligations are lighter than LGPL's, which
       attach differently under static linking than under dynamic.
 
-      Whether any of the ten is actually linked into this binary cannot be determined
+      Whether any of the three is actually linked into this binary cannot be determined
       from the binary: it is stripped, and static linking leaves no dynamic symbols to
       inspect. That question belongs to the engine build.
+
+      The table does not list third-party code and data that the engine keeps in its own
+      source tree, among them:
+
+          the English LemmaGen model of lemmatize(), unmodified. Credits:
+          src/Interpreters/LemmatizerModels/README.md in chdb-core         (CC BY-SA 4.0)
+
+          a port of libdeflate, Copyright 2016 Eric Biggers and
+          Copyright 2024 Google LLC                                        (MIT)
+
+          code derived from minlz, Copyright 2025-2026 MinIO Inc.          (Apache-2.0)${ENGINE_RUNTIME}
 
       Authoritative notices are the ones shipped with the engine release:
       https://github.com/chdb-io/chdb-core/releases/tag/$(prop engine.tag)"

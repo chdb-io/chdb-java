@@ -50,8 +50,8 @@ native pairs; the published macOS arm64 artifact was independently consumed from
   floor rather than infer it from symbol versions.
 - **Windows 10 version 1607, Windows Server 2016 or later**, and a CPU with AVX2. Some engine
   features are [not available on Windows](docs/unsupported.md#windows).
-- **Engine in this source branch:** chDB Core **26.11.2-rc.3**, pinned. It is a chdb-core
-  *pre-release*, pinned for its scalar function ABI. Java `1.1.0-rc.1` and `1.1.0` use stable
+- **Engine in this source branch:** chDB Core **26.12.1-rc.1**, pinned. It is a chdb-core
+  *pre-release*, the first with a build for Windows. Java `1.1.0-rc.1` and `1.1.0` use
   core `26.11.1`; the older `1.0.0-rc.2` uses `26.11.0-rc.2`. The C ABI is version-locked, so
   the driver refuses to run against a different engine build rather than risking a
   struct-layout mismatch.
@@ -119,7 +119,7 @@ in `1.1.0-rc.1`. There is no all-platforms package, on purpose: it would be the 
 SemVer, on the binding alone: `1.1.0` is the first stable release and a major bump means a breaking
 change to the Java API. The engine version is not part of it — it is in each package's
 `manifest.properties`, pinned in [`scripts/engine.properties`](scripts/engine.properties) and
-named in the release notes (`26.11.1` for Java `1.1.0`, `26.11.2-rc.3` in this development
+named in the release notes (`26.11.1` for Java `1.1.0`, `26.12.1-rc.1` in this development
 branch), and the driver refuses to load any other build.
 
 The first test versions were `1.0.0-rc.1` and `1.0.0-rc.2`; `1.0.0` GA is intentionally skipped.
@@ -147,8 +147,8 @@ closes. Any number of connections may share that path — a pool of ten is fine,
 each other's committed writes. A connection asking for a *different* path is refused, with the
 bound path, the requested path and the connections holding it in the message.
 
-That is an engine property, not a driver limitation. If you need two storage paths at once, use
-two JVMs.
+The engine can open several paths since v26.12; the driver does not use that yet. If you need two
+storage paths at once, use two JVMs.
 
 `:memory:` counts as a bound path, and is shared: two in-memory connections in a JVM see each
 other's tables, and the data lives until the last of them closes.

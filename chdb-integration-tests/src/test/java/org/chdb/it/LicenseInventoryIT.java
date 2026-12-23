@@ -128,8 +128,6 @@ class LicenseInventoryIT extends NativeTestBase {
     private static final Set<String> DUAL_LICENSED_WITH_PERMISSIVE_ALTERNATIVE =
             new TreeSet<>(
                     java.util.Arrays.asList(
-                            // ittapi, ittapi-sys
-                            "GPL-2.0-only OR BSD-3-Clause",
                             // r-efi, r-efi-alloc
                             "MIT OR Apache-2.0 OR LGPL-2.1-or-later"));
 
@@ -148,21 +146,17 @@ class LicenseInventoryIT extends NativeTestBase {
      * v26.11.2-rc.3. That engine no longer vendors {@code webpki-roots-0.26.1}, the copy under
      * MPL-2.0; the {@code 1.0.x} copies it keeps are CDLA-Permissive-2.0, so the component is
      * still in the inventory, under that licence only.
+     *
+     * <p>Seven more left with v26.12.1-rc.1, all gone from the engine's tree: lemmagen-c, libgsasl,
+     * mariadb-connector-c and xz (LGPL), and the Rust crates defer-drop, shuffling-allocator and
+     * timer (MPL-2.0). What {@code system.licenses} does not list, such as the English LemmaGen
+     * model under CC BY-SA 4.0, is in docs/publishing.md.
      */
     private static Map<String, Set<String>> knownCopyleftOnly() {
         Map<String, Set<String>> known = new TreeMap<>();
+        known.put("LGPL", new TreeSet<>(java.util.Arrays.asList("libssh")));
         known.put(
-                "LGPL",
-                new TreeSet<>(
-                        java.util.Arrays.asList(
-                                "lemmagen-c", "libgsasl", "libssh", "mariadb-connector-c",
-                                "xz")));
-        known.put(
-                "MPL-2.0",
-                new TreeSet<>(
-                        java.util.Arrays.asList(
-                                "cbindgen", "defer-drop", "fortanix-sgx-abi",
-                                "shuffling-allocator", "timer")));
+                "MPL-2.0", new TreeSet<>(java.util.Arrays.asList("cbindgen", "fortanix-sgx-abi")));
         return known;
     }
 

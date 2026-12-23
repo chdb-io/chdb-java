@@ -58,7 +58,7 @@ public final class ChdbNative {
     /** ABI version the loaded shim was built with. */
     public static native int jniAbiVersion();
 
-    /** {@code chdb_version()} of the loaded libchdb, e.g. {@code "26.11.2-rc.3"}. */
+    /** {@code chdb_version()} of the loaded libchdb, e.g. {@code "26.12.1-rc.1"}. */
     public static native String engineVersion();
 
     /** Build provenance of the shim: git commit, compiler, engine headers it compiled against. */
@@ -180,7 +180,7 @@ public final class ChdbNative {
      * {@code chdb_classify_query_n}. Decides whether a statement has a result set to stream
      * without executing it, using the engine's own parser.
      *
-     * <p>Optional symbol: it landed in chdb-core v26.7.2-rc.2, so the pinned v26.11.2-rc.3
+     * <p>Optional symbol: it landed in chdb-core v26.7.2-rc.2, so the pinned v26.12.1-rc.1
      * baseline has it, so it is resolved by {@code dlsym} rather than linked. It is present on
      * the baseline; the null path is what an older engine gets, and means the caller must fall
      * back to {@code StatementShape}'s own analysis.
@@ -236,7 +236,7 @@ public final class ChdbNative {
      * chdb_drop_scalar_function}.
      *
      * <p>Optional symbols, resolved by {@code dlsym} like the classifier: they landed in chdb-core
-     * v26.11.2-rc.3, which is the pinned baseline, and an older engine the loader is pointed at
+     * v26.11.2-rc.3, so the pinned baseline has them, and an older engine the loader is pointed at
      * cannot register functions but runs everything else.
      */
     public static native boolean scalarFunctionsAvailable();
@@ -293,7 +293,7 @@ public final class ChdbNative {
      * every result destroyed first, and the engine cannot be used again in this process.
      *
      * <p>Optional symbol, like {@link #classifyQuery(long, byte[])}: it landed in chdb-core
-     * v26.7.2-rc.2, so the pinned v26.11.2-rc.3 baseline has it, and it is resolved by {@code
+     * v26.7.2-rc.2, so the pinned v26.12.1-rc.1 baseline has it, and it is resolved by {@code
      * dlsym} rather than linked. Not having it is not a failure -- the threads it would join are
      * reaped by process exit either way.
      *
