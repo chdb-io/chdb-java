@@ -152,37 +152,6 @@ jobs:
           java -version
           if [ "$RUNNER_OS" = "Linux" ]; then ldd --version | head -1; fi
 
-      # Temporary: libchdb.dll from chdb-io/chdb-core#396, until a chdb-core release has
-      # windows-x86_64-libchdb.tar.gz and the engine pin moves to it.
-      - name: Download libchdb.dll from chdb-core's CI
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          id=$(gh api "repos/chdb-io/chdb-core/actions/artifacts?name=chdb-windows-x86_64-libchdb&per_page=100" \
-            --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == "windows-libchdb")][0].id')
-          gh api "repos/chdb-io/chdb-core/actions/artifacts/$id/zip" > artifact.zip
-          7z x -y artifact.zip && rm artifact.zip   # leaves windows-x86_64-libchdb.tar.gz
-
-          # This engine is not the pinned one. Take over its version and header, and pin its
-          # checksum, so that everything after this step runs as it will with a release asset.
-          tar -xzf windows-x86_64-libchdb.tar.gz chdb.h
-          mv chdb.h chdb-jni/include/chdb.h
-          VERSION=$(sed -n 's/^#define CHDB_VERSION "\(.*\)"/\1/p' chdb-jni/include/chdb.h)
-          PINNED=$(sed -n 's/^engine.version=//p' scripts/engine.properties)
-          sed -i "s/^engine.version=.*/engine.version=$VERSION/" scripts/engine.properties
-          sed -i "s:<chdb.engine.version>.*</chdb.engine.version>:<chdb.engine.version>$VERSION</chdb.engine.version>:" pom.xml
-          echo "sha256.windows-x86_64=$(sha256sum windows-x86_64-libchdb.tar.gz | cut -d' ' -f1)" >> scripts/engine.properties
-          mkdir -p target/engine/download
-          mv windows-x86_64-libchdb.tar.gz "target/engine/download/$VERSION-windows-x86_64-libchdb.tar.gz"
-
-          # The licence inventory is the pinned engine's, and its test would find the difference.
-          # The tests that read an empty result fail with 26.12.0, but this build has the fix,
-          # chdb-io/chdb-core#398.
-          cp "licenses/engine-third-party-$PINNED.tsv" "licenses/engine-third-party-$VERSION.tsv"
-          echo "MAVEN_ARGS=$MAVEN_ARGS -Dit.test=!LicenseInventoryIT" >> "$GITHUB_ENV"
-
       - name: Cache the pinned engine download
         uses: actions/cache@v4
         with:
