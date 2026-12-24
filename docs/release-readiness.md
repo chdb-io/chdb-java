@@ -119,7 +119,7 @@ Each new push, PR creation, merge, or actual publishing attempt needs its own co
 
 ## Central preparation checkpoint — 2026-11-18
 
-The Central path uses plan A: six JAR modules (JDBC, Arrow and four native platforms),
+The Central path uses plan A: seven JAR modules (JDBC, Arrow and five native platforms),
 standalone flattened consumer POMs, and no published parent or BOM. The legacy RC publishing
 workflow retains its original parent/BOM coordinates for compatibility. Use one `chdb.version`
 property in consumer projects instead of importing a BOM.
@@ -186,7 +186,7 @@ that covers the numbers we actually publish.
 Not "an email has been sent", and not "Sonatype replied" — a refusal is a reply, and so is a
 request for more detail. Either of those leaves the release liable to be rejected at upload
 time, which is the thing this step exists to find out about in advance. If the answer is no,
-that is a real finding and the next question is what to do about ~510 MB in a release month,
+that is a real finding and the next question is what to do about ~670 MB in a release month,
 not whether to carry on.
 
 ### 3. Decide whose GPG key signs, generate it, and load the CI secrets
@@ -202,7 +202,7 @@ not whether to carry on.
 | `CENTRAL_TOKEN_PASSWORD` | portal token password |
 
 **Done when:** `release.yml` run with `channel=snapshot` and `dry_run=true` produces a `.asc`
-for every library artifact. It exercises all four platforms, standalone POM validation, signing
+for every library artifact. It exercises all five platforms, standalone POM validation, signing
 and the deploy lifecycle using Central plugin `0.12.0` with `skipUpload=true`. No artifacts
 are sent to Central; ordinary GitHub Actions staging and metadata artifacts are still uploaded.
 
@@ -251,7 +251,7 @@ git push origin main                        # let build.yml go green on the comm
 git push origin v<release version>
 ```
 
-`release.yml` then stages each platform on its own runner, reassembles the four in one deploy
+`release.yml` then stages each platform on its own runner, reassembles the five in one deploy
 job, signs, and uploads a bundle that **waits in the portal**. Confirm it by hand at
 <https://central.sonatype.com/publishing/deployments>: a release cannot be unpublished.
 
@@ -308,7 +308,7 @@ seven rows as absent; they were built in #13 and this is the state after it.
 | Publishing plugin | **done** — `central-publishing-maven-plugin`, `autoPublish=false` |
 | Third-party licence inventory | **done**, generated from the engine and drift-tested |
 | Refusal to package an unstaged or `--local-engine` native module | **done** |
-| A way to stage all four platforms for one release | **done** — §1.6 |
+| A way to stage all five platforms for one release | **done** — §1.6 |
 | Proof the artifacts work when consumed from a repository | **done locally** — §1.5 |
 | Portal token in a CI secret | **not started** — running order step 3 |
 | A GPG key that is the project's rather than a laptop's | **not started** — §1.2 |
@@ -368,7 +368,7 @@ copies of a number is how that kind of error survives, which is why this file no
 them.
 
 The shape of the answer, from that section: release size is the only metric in play, we are
-around the 97th percentile on it in a release month and near the floor on the other two, and
+above the 97th percentile on it in a release month and near the floor on the other two, and
 what enforcement actually looks for is sustained rather than occasional usage — which an
 event-driven release every two to three months is not.
 
@@ -432,12 +432,12 @@ four platforms, so the answer cannot go stale between releases.
 whether a 98–166 MB artifact survives an upload and a download over the network. A `file://`
 deploy is a copy, so it cannot fail the way a transfer can.
 
-### 1.6 Assembling all four platforms — done, in CI
+### 1.6 Assembling all five platforms — done, in CI
 
-A release needs all four platform packages staged in one working directory and no machine can
+A release needs all five platform packages staged in one working directory and no machine can
 produce them: `scripts/build-native.sh` refuses to cross-build on purpose, and `macos-x86_64`
 needs an Intel Mac. `.github/workflows/release.yml` stages each platform on its own runner,
-uploads `target/native/` as an artifact, and downloads all four into one deploy job that runs
+uploads `target/native/` as an artifact, and downloads all five into one deploy job that runs
 `mvn -Prelease deploy`. It publishes snapshots from the same jobs, so the release path is
 exercised long before a release depends on it.
 

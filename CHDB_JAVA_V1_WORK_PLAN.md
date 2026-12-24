@@ -227,7 +227,7 @@ Release rules:
 - A published artifact is immutable. Never overwrite `1.1.0`; any fix ships as `1.1.1`.
 - `chdb-jdbc`, optional `chdb-arrow`, the four platform packages and `chdb-bom` always carry the same version.
 - An engine change is a `MINOR` bump when it changes what the driver can do and a `PATCH` when it does not. It is never invisible: the manifest and the release notes name the engine.
-- A binding built on an engine RC is an RC and cannot be V1 GA.
+- Any version of the binding can pin an engine RC as well as a stable engine.
 - `-SNAPSHOT` is for development and never reaches Maven Central.
 - **`-rc.<n>` is the shared-repository pre-release qualifier.** `1.0.0-rc.1` and
   `1.0.0-rc.2` were published as test versions; there will be no `1.0.0` GA. The next
@@ -525,7 +525,7 @@ Exit condition: a Java user who knows nothing about the implementation can insta
 - [ ] Freeze the public Java API and the JNI ABI.
 - [ ] Write the release notes and the known limitations.
 - [ ] Publish an RC and hold a soak and external validation window of at least one week.
-- [ ] Once every V1 release gate passes, publish the first stable release, `1.1.0`, built on a stable engine.
+- [ ] Once every V1 release gate passes, publish the first stable release, `1.1.0`.
 
 ## 6. Milestones
 

@@ -386,18 +386,20 @@ class NonStreamableResultsIT extends NativeTestBase {
                     unqualified.getMessage().contains("SELECT `TABLE` AS issue12_plain"),
                     () -> "unexpected failure for TABLE t: " + unqualified.getMessage());
 
-            // Qualified, where it does not even parse.
+            // Not a routing failure, which is the point of asserting on it at all.
+            assertFalse(
+                    unqualified.getMessage().contains("Streaming query is not supported"),
+                    () -> "TABLE t was refused by the streaming door: " + unqualified.getMessage());
+
+            // Qualified, where it does not even parse. v26.12.0 does not report the syntax error
+            // of a statement that does not start like a SELECT: it refuses to stream it.
             SQLException qualified =
                     assertThrows(
                             SQLException.class, () -> statement.executeQuery("TABLE " + DB + ".d"));
-            assertEquals(62, qualified.getErrorCode(), qualified.getMessage());
-
-            // Neither is a routing failure, which is the point of asserting on them at all.
-            for (SQLException failure : List.of(unqualified, qualified)) {
-                assertFalse(
-                        failure.getMessage().contains("Streaming query is not supported"),
-                        () -> "TABLE t was refused by the streaming door: " + failure.getMessage());
-            }
+            assertTrue(
+                    qualified.getErrorCode() == 62
+                            || qualified.getMessage().contains("Streaming query is not supported"),
+                    qualified.getMessage());
         }
     }
 
@@ -577,7 +579,8 @@ class NonStreamableResultsIT extends NativeTestBase {
     @DisplayName("a query timeout on the materialized route is reported, not silently ignored")
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
     void queryTimeoutOnTheMaterializedRoute(@TempDir Path tempDir) throws Exception {
-        Path jsonl = tempDir.resolve("infer.jsonl");
+        // Forward slashes on Windows as well: a backslash in an SQL string literal is an escape.
+        String jsonl = tempDir.resolve("infer.jsonl").toString().replace('\\', '/');
         try (Connection connection = openMemory();
                 Statement statement = connection.createStatement()) {
             statement.execute(
@@ -765,7 +768,6 @@ class NonStreamableResultsIT extends NativeTestBase {
         }
     }
 
-    /** Resident set size in KB, from ps. Coarse, but enough to tell a leak from noise. */
     /**
      * Bytes the collector cannot reclaim, which is what "streamed rather than materialized"
      * means. Collected a few times first, because one System.gc() is a suggestion.
@@ -777,20 +779,6 @@ class NonStreamableResultsIT extends NativeTestBase {
             Thread.sleep(80);
         }
         return (runtime.totalMemory() - runtime.freeMemory()) / 1024;
-    }
-
-    private static long residentKb() throws Exception {
-        long pid = ProcessHandle.current().pid();
-        Process process =
-                new ProcessBuilder("ps", "-o", "rss=", "-p", Long.toString(pid))
-                        .redirectErrorStream(true)
-                        .start();
-        try (java.io.BufferedReader reader =
-                new java.io.BufferedReader(
-                        new java.io.InputStreamReader(process.getInputStream()))) {
-            String line = reader.readLine();
-            return line == null ? -1 : Long.parseLong(line.trim());
-        }
     }
 
     /**

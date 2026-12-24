@@ -20,6 +20,8 @@ import org.chdb.internal.ChdbNative;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /**
  * Work plan section 5.6 is a release gate: the host JVM's signal dispositions must be identical
@@ -33,7 +35,12 @@ import org.junit.jupiter.api.Timeout;
  */
 class SignalHandlerIT extends NativeTestBase {
 
+    private static final String NO_DISPOSITIONS =
+            "Windows has no signal dispositions: HotSpot recovers through structured exception"
+                    + " handling there, and chDB installs no handlers";
+
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = NO_DISPOSITIONS)
     @DisplayName("chDB's opt-out clobbers the JVM's crash handlers, and the shim restores them")
     void optOutRestoresHostHandlers() {
         String before = ChdbNative.signalDispositions();
@@ -57,6 +64,7 @@ class SignalHandlerIT extends NativeTestBase {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = NO_DISPOSITIONS)
     @DisplayName("dispositions survive connect, query and close")
     void dispositionsSurviveTheFullLifecycle() throws SQLException {
         // Establish the post-load baseline first: the very first connect in the JVM is what
@@ -101,6 +109,7 @@ class SignalHandlerIT extends NativeTestBase {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = NO_DISPOSITIONS)
     @DisplayName("every call re-clobbers the host handlers, and every call restores them")
     void guardIsNeededOnEveryCall() {
         // chdb_set_signal_handlers_enabled(0) resets the incumbent handlers unconditionally --
@@ -125,6 +134,7 @@ class SignalHandlerIT extends NativeTestBase {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = NO_DISPOSITIONS)
     @DisplayName("a concurrent thread never sees chDB's own handlers installed during connects")
     @Timeout(value = 5, unit = TimeUnit.MINUTES)
     void concurrentConnectsNeverExposeAChdbHandler() throws Exception {
@@ -268,6 +278,7 @@ class SignalHandlerIT extends NativeTestBase {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = NO_DISPOSITIONS)
     @DisplayName("the disposition report covers every signal chDB touches")
     void reportCoversUpstreamsSignalList() {
         String report = ChdbNative.signalDispositions();

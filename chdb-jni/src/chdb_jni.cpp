@@ -12,7 +12,13 @@
 // enforcing JDBC semantics all happen in Java, where they are testable without a build.
 
 #include <jni.h>
-#include <pthread.h>
+#ifdef _WIN32
+#    define WIN32_LEAN_AND_MEAN
+#    define NOMINMAX
+#    include <windows.h>
+#else
+#    include <pthread.h>
+#endif
 
 #include <atomic>
 #include <cstring>
@@ -1144,7 +1150,7 @@ Java_org_chdb_internal_ChdbNative_classifyQuery(JNIEnv * env, jclass, jlong conn
     {
         if (refuseInsideScalarFunction(env))
             return nullptr;
-        // Optional symbol: present from v26.7.2-rc.2, so on the pinned v26.11.2-rc.3 baseline,
+        // Optional symbol: present from v26.7.2-rc.2, so on the pinned v26.12.1-rc.1 baseline,
         // absent on anything older. Null tells the Java side to use its own statement-shape
         // heuristic rather than failing the query.
         const auto classify = optionalApi().classify_query_n;
@@ -1527,12 +1533,51 @@ private:
 
 }  // namespace
 
-extern "C" {
-
 // Detaches a thread the shim attached, as the thread exits. An engine thread runs many batches,
 // so it is attached once and stays attached rather than paying for an attach and a detach every
 // time; detaching at exit is what stops the JVM keeping a java.lang.Thread for every engine thread
 // that has come and gone.
+#ifdef _WIN32
+
+namespace
+{
+
+// Windows calls this without the loader lock. A thread_local object's destructor would hold it, as
+// everything a DLL runs at a thread's exit does, and a detach under that lock can deadlock: it
+// waits for a garbage collection in progress, which may be waiting for a worker thread that cannot
+// start before the lock is free.
+void WINAPI detachAtThreadExit(void * vm)
+{
+    static_cast<JavaVM *>(vm)->DetachCurrentThread();
+}
+
+void detachWhenThreadExits(JavaVM * vm)
+{
+    static const DWORD slot = FlsAlloc(detachAtThreadExit);
+    FlsSetValue(slot, vm);
+}
+
+// chDB names its threads with SetThreadDescription. Windows 10 1607 exports the counterpart only
+// from KernelBase.dll, so it is looked up there by name.
+bool currentThreadName(char * name, size_t size)
+{
+    using GetThreadDescriptionFn = HRESULT(WINAPI *)(HANDLE, PWSTR *);
+    static const auto get_thread_description = reinterpret_cast<GetThreadDescriptionFn>(
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"KernelBase.dll"), "GetThreadDescription")));
+    PWSTR wide = nullptr;
+    if (get_thread_description == nullptr || FAILED(get_thread_description(GetCurrentThread(), &wide)))
+        return false;
+    const int written = WideCharToMultiByte(CP_UTF8, 0, wide, -1, name, static_cast<int>(size), nullptr, nullptr);
+    LocalFree(wide);
+    return written != 0;
+}
+
+}  // namespace
+
+#else
+
+extern "C" {
+
 static void detachAtThreadExit(void * vm)
 {
     static_cast<JavaVM *>(vm)->DetachCurrentThread();
@@ -1554,6 +1599,23 @@ pthread_key_t attachedThreads()
     return key;
 }
 
+void detachWhenThreadExits(JavaVM * vm)
+{
+    pthread_setspecific(attachedThreads(), vm);
+}
+
+bool currentThreadName(char * name, size_t size)
+{
+    return pthread_getname_np(pthread_self(), name, size) == 0;
+}
+
+}  // namespace
+
+#endif
+
+namespace
+{
+
 // The calling thread's JNIEnv, attaching it to the JVM first if it is an engine thread the JVM has
 // not seen. As a daemon, so that an engine thread never keeps the JVM from exiting. Null if the JVM
 // refuses.
@@ -1567,12 +1629,12 @@ JNIEnv * attachCurrentThread(JavaVM * vm)
         return nullptr;
     // Named after the engine thread, so that a thread dump says which of chDB's pools it is from.
     char name[64] = {0};
-    if (pthread_getname_np(pthread_self(), name, sizeof(name)) != 0 || name[0] == '\0')
-        std::strcpy(name, "chdb-engine");
+    if (!currentThreadName(name, sizeof(name)) || name[0] == '\0')
+        std::memcpy(name, "chdb-engine", sizeof("chdb-engine"));
     JavaVMAttachArgs args{JNI_VERSION_1_8, name, nullptr};
     if (vm->AttachCurrentThreadAsDaemon(reinterpret_cast<void **>(&env), &args) != JNI_OK)
         return nullptr;
-    pthread_setspecific(attachedThreads(), vm);
+    detachWhenThreadExits(vm);
     return env;
 }
 

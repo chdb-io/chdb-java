@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -65,8 +66,22 @@ class ChdbUrlTest {
     void filePath() throws SQLException {
         ChdbUrl parsed = ChdbUrl.parse("jdbc:chdb:/var/lib/chdb", null);
         assertFalse(parsed.isMemory());
-        assertEquals(Paths.get("/var/lib/chdb"), parsed.storagePath());
-        assertTrue(parsed.toConnectArguments().contains("--path=/var/lib/chdb"));
+        // On Windows the path gets the drive of the working directory.
+        Path expected = Paths.get("/var/lib/chdb").toAbsolutePath();
+        assertEquals(expected, parsed.storagePath());
+        assertTrue(parsed.toConnectArguments().contains("--path=" + expected));
+    }
+
+    @Test
+    @DisplayName("on Windows a path starts with its drive, and either slash names the same directory")
+    void windowsPath() throws SQLException {
+        assumeTrue("\\".equals(File.separator));
+
+        for (String url : List.of("jdbc:chdb:C:\\data\\db", "jdbc:chdb:C:/data/db", "jdbc:chdb:C:/data/./x/../db/")) {
+            ChdbUrl parsed = ChdbUrl.parse(url, null);
+            assertEquals("C:\\data\\db", parsed.registryKey(), url);
+            assertTrue(parsed.toConnectArguments().contains("--path=C:\\data\\db"), url);
+        }
     }
 
     @Test
@@ -391,9 +406,12 @@ class ChdbUrlTest {
                     url);
         }
         // ":memory:" as part of a longer path is a directory name, not the in-memory database.
-        ChdbUrl notMemory = ChdbUrl.parse("jdbc:chdb:/data/:memory:", null);
-        assertFalse(notMemory.isMemory());
-        assertEquals("/data/:memory:", notMemory.registryKey());
-        assertNotNull(ChdbUrl.resolveTextually("/data/:memory:"));
+        // Not on Windows, where a name cannot have a colon.
+        if ("/".equals(File.separator)) {
+            ChdbUrl notMemory = ChdbUrl.parse("jdbc:chdb:/data/:memory:", null);
+            assertFalse(notMemory.isMemory());
+            assertEquals("/data/:memory:", notMemory.registryKey());
+            assertNotNull(ChdbUrl.resolveTextually("/data/:memory:"));
+        }
     }
 }

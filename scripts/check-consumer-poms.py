@@ -10,7 +10,7 @@ NS = {"m": "http://maven.apache.org/POM/4.0.0"}
 MODULES = (
     "chdb-jdbc", "chdb-arrow", "chdb-native-macos-aarch64",
     "chdb-native-macos-x86_64", "chdb-native-linux-x86_64-gnu",
-    "chdb-native-linux-aarch64-gnu",
+    "chdb-native-linux-aarch64-gnu", "chdb-native-windows-x86_64",
 )
 
 

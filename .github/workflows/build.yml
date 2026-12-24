@@ -80,6 +80,11 @@ jobs:
   native:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        # Git Bash on Windows. The other value is what Actions uses when no shell is given.
+        shell: ${{ matrix.shell || 'bash -e {0}' }}
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +102,9 @@ jobs:
           # queued indefinitely.
           - platform: macos-x86_64
             runner: macos-15-intel
+          - platform: windows-x86_64
+            runner: windows-2025
+            shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -139,7 +147,7 @@ jobs:
       # an engine that runs on 11.
       - name: Show toolchain
         run: |
-          cc --version | head -1
+          if [ "$RUNNER_OS" != "Windows" ]; then cc --version | head -1; fi
           cmake --version | head -1
           java -version
           if [ "$RUNNER_OS" = "Linux" ]; then ldd --version | head -1; fi
@@ -174,8 +182,9 @@ jobs:
         run: |
           set -eu
           case "${{ matrix.platform }}" in
-            macos-*) OS=macos ;;
-            *)       OS=linux ;;
+            macos-*)   OS=macos ;;
+            windows-*) OS=windows ;;
+            *)         OS=linux ;;
           esac
           case "${{ matrix.platform }}" in
             *aarch64*) ARCH=aarch64 ;;
@@ -200,14 +209,17 @@ jobs:
           exec </dev/null
 
           case "${{ matrix.platform }}" in
-            macos-*) OS=macos ;;
-            *)       OS=linux ;;
+            macos-*)   OS=macos ;;
+            windows-*) OS=windows ;;
+            *)         OS=linux ;;
           esac
           case "${{ matrix.platform }}" in
             *aarch64*) ARCH=aarch64; ARCH_SUFFIX=ARM64 ;;
             *)         ARCH=x86_64;  ARCH_SUFFIX=X64 ;;
           esac
           LIBS="$PWD/chdb-native-${{ matrix.platform }}/target/native/META-INF/chdb/native/$OS/$ARCH"
+          # D:/... instead of Git Bash's /d/..., for Java.
+          if [ "$OS" = windows ]; then LIBS="$(cygpath -m "$LIBS")"; fi
 
           failed=""
           for VERSION in 11 17 21 25; do
@@ -263,11 +275,16 @@ jobs:
           echo "packaged $JAR ($(du -h "$JAR" | cut -f1))"
           # Every file the loader reads has to be there, and the licences and SBOM the plan
           # requires must ship with it.
+          #
+          # `jar`, because Git Bash has no unzip. Not in a pipe into `grep -q`: grep leaves at
+          # the first match, the writer can then die of SIGPIPE, and the Windows shell runs with
+          # pipefail.
+          LISTING=$(jar tf "$JAR")
           for entry in manifest.properties sha256sums.txt; do
-            unzip -l "$JAR" | grep -q "$entry" || { echo "missing $entry"; exit 1; }
+            grep -q "$entry" <<<"$LISTING" || { echo "missing $entry"; exit 1; }
           done
-          unzip -l "$JAR" | grep -q "META-INF/licenses/" || { echo "missing licences"; exit 1; }
-          unzip -l "$JAR" | grep -q "META-INF/sbom/bom.json" || { echo "missing SBOM"; exit 1; }
+          grep -q "META-INF/licenses/" <<<"$LISTING" || { echo "missing licences"; exit 1; }
+          grep -q "META-INF/sbom/bom.json" <<<"$LISTING" || { echo "missing SBOM"; exit 1; }
 
       - name: Load from the packaged JAR, not from a directory
         # The production path: unpack into a content-addressed cache, verify the checksums,
@@ -284,7 +301,9 @@ jobs:
           DRIVER_JAR=$(ls chdb-jdbc/target/chdb-jdbc-*.jar | grep -v -e '\-sources\.jar$' -e '\-javadoc\.jar$' | head -1)
           [ -n "$DRIVER_JAR" ] || { echo "::error::no chdb-jdbc JAR in chdb-jdbc/target"; exit 1; }
           echo "driver JAR: $DRIVER_JAR"
-          java -cp "$DRIVER_JAR:$(ls chdb-native-${{ matrix.platform }}/target/*.jar | head -1):chdb-examples/target/classes" \
+          SEP=:
+          if [ "$RUNNER_OS" = "Windows" ]; then SEP=';'; fi
+          java -cp "$DRIVER_JAR$SEP$(ls chdb-native-${{ matrix.platform }}/target/*.jar | head -1)${SEP}chdb-examples/target/classes" \
             -Dchdb.cache.dir="$PWD/target/ci-cache" \
             org.chdb.examples.QuickStart
 
@@ -510,9 +529,9 @@ jobs:
 
       - name: No shared libraries in git
         run: |
-          if git ls-files | grep -E '\.(so|dylib|a)(\.[0-9]+)*$' | grep -q .; then
+          if git ls-files | grep -E '\.(so|dylib|a|dll|lib)(\.[0-9]+)*$' | grep -q .; then
             echo "a binary artefact is committed"
-            git ls-files | grep -E '\.(so|dylib|a)(\.[0-9]+)*$'
+            git ls-files | grep -E '\.(so|dylib|a|dll|lib)(\.[0-9]+)*$'
             exit 1
           fi
 

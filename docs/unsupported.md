@@ -393,6 +393,20 @@ entry level and the whole API surface; chDB has no transactions, no scrollable c
 ClickHouse SQL. Claiming it would be a false statement about the driver rather than a
 formality.
 
+## Windows
+
+- **Not in the engine:** HDFS, Kafka, PostgreSQL and other network services (S3, GCS, Azure Blob
+  Storage, MySQL and MongoDB are there), Delta Lake, SQLite and EmbeddedRocksDB tables, H3 and
+  Hyperscan functions, collations, and executable UDFs. The
+  [chdb-core README](https://github.com/chdb-io/chdb-core#windows) has the whole list.
+- **Paths in SQL** need forward slashes, `file('C:/data/x.parquet')`: a backslash in an SQL string
+  literal starts an escape sequence. In the JDBC URL both work.
+- **Paths end at 260 characters**, because `java.exe` does not opt in to longer ones, and
+  `MergeTree` adds about 90 to the storage path.
+- **A storage directory cannot be deleted while a connection to it is open.**
+- **Storage paths are compared with their case**, so `C:\Data` and `c:\data` count as two paths and
+  the second is refused.
+
 ## `DatabaseMetaData`: nothing on it throws
 
 A JDBC GUI — DBeaver, DataGrip, SQuirreL — sweeps most of `DatabaseMetaData` while a connection

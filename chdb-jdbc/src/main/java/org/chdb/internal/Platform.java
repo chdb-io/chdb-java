@@ -10,12 +10,12 @@ import java.nio.file.Paths;
 import java.util.Locale;
 
 /**
- * Which of the four supported platforms this JVM is running on.
+ * Which of the five supported platforms this JVM is running on.
  *
- * <p>V1 ships glibc Linux and macOS on x86_64 and aarch64 (work plan section 2.1). Anything
- * else -- Windows, musl, 32-bit, other architectures -- is reported as unsupported before
- * any library is loaded, with the detected triple in the message, because "UnsatisfiedLinkError"
- * from a missing platform package tells a user nothing about why.
+ * <p>V1 ships glibc Linux and macOS on x86_64 and aarch64 (work plan section 2.1), and Windows
+ * on x86_64. Anything else -- musl, 32-bit, other architectures -- is reported as unsupported
+ * before any library is loaded, with the detected triple in the message, because
+ * "UnsatisfiedLinkError" from a missing platform package tells a user nothing about why.
  */
 public final class Platform {
 
@@ -24,13 +24,16 @@ public final class Platform {
     public static final String MACOS_X86_64 = "macos-x86_64";
     public static final String LINUX_X86_64_GNU = "linux-x86_64-gnu";
     public static final String LINUX_AARCH64_GNU = "linux-aarch64-gnu";
+    public static final String WINDOWS_X86_64 = "windows-x86_64";
 
     /**
      * Every platform id V1 ships. Only used for diagnostics -- {@link #current()} answers the
      * question that matters -- but a message that can say "the package you declared is for
      * another machine" needs to know what the other machines are called.
      */
-    static final String[] ALL_IDS = {MACOS_AARCH64, MACOS_X86_64, LINUX_X86_64_GNU, LINUX_AARCH64_GNU};
+    static final String[] ALL_IDS = {
+        MACOS_AARCH64, MACOS_X86_64, LINUX_X86_64_GNU, LINUX_AARCH64_GNU, WINDOWS_X86_64
+    };
 
     private final String id;
     private final String os;
@@ -54,7 +57,7 @@ public final class Platform {
         return id;
     }
 
-    /** Normalized OS name: {@code "linux"} or {@code "macos"}. */
+    /** Normalized OS name: {@code "linux"}, {@code "macos"} or {@code "windows"}. */
     public String os() {
         return os;
     }
@@ -64,7 +67,7 @@ public final class Platform {
         return arch;
     }
 
-    /** {@code "gnu"} on Linux, {@code "system"} on macOS. */
+    /** {@code "gnu"} on Linux, {@code "system"} on macOS and Windows. */
     public String libc() {
         return libc;
     }
@@ -80,6 +83,16 @@ public final class Platform {
      */
     public String engineLibraryName() {
         return engineLibraryName;
+    }
+
+    /**
+     * What {@link System#loadLibrary(String)} has to be asked for to find the engine.
+     *
+     * <p>The JVM turns {@code "chdb"} into {@code libchdb.so}, but on Windows into {@code
+     * chdb.dll}, which is not the engine's name.
+     */
+    String engineLoadName() {
+        return "windows".equals(os) ? "libchdb" : "chdb";
     }
 
     /** File name of the JNI shim on this platform. */
@@ -112,6 +125,8 @@ public final class Platform {
                 return "META-INF/chdb/native/linux/x86_64";
             case LINUX_AARCH64_GNU:
                 return "META-INF/chdb/native/linux/aarch64";
+            case WINDOWS_X86_64:
+                return "META-INF/chdb/native/windows/x86_64";
             default:
                 throw new IllegalArgumentException("not a V1 platform id: " + platformId);
         }
@@ -173,6 +188,19 @@ public final class Platform {
                     : new Platform(LINUX_AARCH64_GNU, os, arch, "gnu", "libchdb.so", "libchdb_java_jni.so");
         }
 
+        if ("windows".equals(os)) {
+            return "x86_64".equals(arch)
+                    ? new Platform(WINDOWS_X86_64, os, arch, "system", "libchdb.dll", "chdb_java_jni.dll")
+                    : new UnsupportedPlatformException(
+                            "chDB has no native package for Windows on ARM64 (detected os.name=\""
+                                    + rawOs
+                                    + "\" os.arch=\""
+                                    + rawArch
+                                    + "\"). chdb-native-"
+                                    + WINDOWS_X86_64
+                                    + " holds x86_64 libraries, which an ARM64 JVM cannot load.");
+        }
+
         return "x86_64".equals(arch)
                 ? new Platform(MACOS_X86_64, os, arch, "system", "libchdb.so", "libchdb_java_jni.dylib")
                 : new Platform(MACOS_AARCH64, os, arch, "system", "libchdb.so", "libchdb_java_jni.dylib");
@@ -185,11 +213,11 @@ public final class Platform {
                 + rawArch
                 + "\""
                 + (libc == null ? "" : " libc=" + libc)
-                + "). V1 supports Linux x86_64/aarch64 with glibc and macOS x86_64/arm64."
-                + " Windows, musl Linux and 32-bit platforms are out of scope for V1.";
+                + "). V1 supports Linux x86_64/aarch64 with glibc, macOS x86_64/arm64 and"
+                + " Windows x86_64. musl Linux and 32-bit platforms are out of scope for V1.";
     }
 
-    /** Maps {@code os.name} onto {@code linux}/{@code macos}, or null if unsupported. */
+    /** Maps {@code os.name} onto {@code linux}/{@code macos}/{@code windows}, or null if unsupported. */
     static String normalizeOs(String rawOs) {
         String value = rawOs.toLowerCase(Locale.ROOT);
         if (value.startsWith("linux")) {
@@ -197,6 +225,9 @@ public final class Platform {
         }
         if (value.startsWith("mac") || value.startsWith("darwin") || value.startsWith("osx")) {
             return "macos";
+        }
+        if (value.startsWith("windows")) {
+            return "windows";
         }
         return null;
     }

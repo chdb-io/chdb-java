@@ -16,7 +16,7 @@
   <description>Keeps chdb-jdbc and every chdb-native-* platform package on the same version.</description>
 
   <!--
-    Work plan section 4.3: one binding release publishes chdb-jdbc, all four platform
+    Work plan section 4.3: one binding release publishes chdb-jdbc, all five platform
     packages and this BOM at the identical version, even when a platform's bytes did not
     change, so a consumer can never assemble a mixed-version runtime.
   -->
@@ -50,6 +50,11 @@
       <dependency>
         <groupId>com.clickhouse.chdb</groupId>
         <artifactId>chdb-native-linux-aarch64-gnu</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.clickhouse.chdb</groupId>
+        <artifactId>chdb-native-windows-x86_64</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

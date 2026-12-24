@@ -1,6 +1,6 @@
 // chDB C API entry points the shim resolves at runtime rather than linking.
 //
-// The baseline is chdb-core v26.11.2-rc.3 (work plan section 2.1). Both of these arrived in
+// The baseline is chdb-core v26.12.1-rc.1 (work plan section 2.1). Both of these arrived in
 // v26.7.2-rc.2 -- neither is in v26.7.0 or v26.7.1-rc.1, whose export lists and headers have
 // neither name -- and both are exported by the current baseline, checked in its release
 // library rather than in an export list:
@@ -26,7 +26,8 @@
 //
 // Resolution uses RTLD_DEFAULT rather than a dlopen handle. By the time any of this runs
 // the Java loader has already System.load()-ed libchdb into the process, so its symbols
-// are in the global namespace and there is no second handle to keep in sync.
+// are in the global namespace and there is no second handle to keep in sync. Windows has no
+// such namespace; there the functions come from the libchdb.dll the shim is linked to.
 
 #pragma once
 
@@ -52,7 +53,7 @@ struct QueryAnalysisV1
     uint32_t query_class;
 };
 
-// chdb_query_class values, as of v26.11.2-rc.3. Kept in sync with ChdbNative.classifyQuery's
+// chdb_query_class values, as of v26.12.1-rc.1. Kept in sync with ChdbNative.classifyQuery's
 // documented return contract.
 enum QueryClass : uint32_t
 {
@@ -86,7 +87,7 @@ struct ScalarFunctionOptionsV1
     void (*destroy)(void * user_data);
 };
 
-// chdb_scalar_function_flag values, as of v26.11.2-rc.3. Kept in sync with the flag constants in
+// chdb_scalar_function_flag values, as of v26.12.1-rc.1. Kept in sync with the flag constants in
 // ScalarFunctionCallback on the Java side.
 enum ScalarFunctionFlag : uint32_t
 {

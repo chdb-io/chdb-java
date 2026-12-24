@@ -1,5 +1,8 @@
 # Signal handlers
 
+This page is about Linux and macOS. Windows has no signal dispositions: HotSpot recovers through
+structured exception handling there, and chDB installs no handlers.
+
 ## The short version
 
 chDB installs process-wide crash handlers so it can print ClickHouse-style stack traces. That

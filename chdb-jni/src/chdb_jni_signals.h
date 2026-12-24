@@ -27,6 +27,9 @@
 // guard is deliberately wider than upstream's eight signals -- restoring an unchanged
 // disposition is a no-op, so guarding more costs nothing and survives upstream adding a
 // signal to the list.
+//
+// On Windows there is nothing to guard: it has no sigaction, the JVM recovers through
+// structured exception handling, and chDB installs no handlers there. SignalGuard does nothing.
 
 #pragma once
 
@@ -66,8 +69,10 @@ public:
     std::vector<int> restore();
 
 private:
+#ifndef _WIN32
     std::vector<struct sigaction> saved_;
     bool restored_ = false;
+#endif
 };
 
 // One line per guarded signal describing its current disposition, e.g.

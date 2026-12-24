@@ -13,6 +13,10 @@
 #   scripts/fetch-libchdb.sh --local <platform-id> <path/to/libchdb.so> [dest-dir]
 #
 # platform-id is one of: macos-aarch64 macos-x86_64 linux-x86_64-gnu linux-aarch64-gnu
+# windows-x86_64
+#
+# On Windows the shim links against an import library rather than libchdb.dll itself, so
+# chdb.lib (MSVC) and libchdb.dll.a (MinGW) are taken from beside the DLL as well.
 #
 # --local installs an engine you built yourself. It skips the checksum gate, so it is a
 # developer convenience only: the resulting native package is stamped
@@ -42,6 +46,16 @@ sha256_of() {
   fi
 }
 
+# Copies the import libraries beside libchdb.dll, given its path. Nothing to do elsewhere.
+install_import_libraries() {
+  local name
+  [ "$LIBNAME" = libchdb.dll ] || return 0
+  for name in chdb.lib libchdb.dll.a; do
+    [ -f "$(dirname "$1")/${name}" ] || die "no ${name} beside $1"
+    cp -f "$(dirname "$1")/${name}" "${DEST}/${name}"
+  done
+}
+
 LOCAL_MODE=0
 if [ "${1:-}" = "--local" ]; then
   LOCAL_MODE=1
@@ -67,6 +81,7 @@ mkdir -p "$DEST"
 if [ "$LOCAL_MODE" = 1 ]; then
   cp -f "$LOCAL_LIB" "${DEST}/${LIBNAME}.tmp"
   mv -f "${DEST}/${LIBNAME}.tmp" "${DEST}/${LIBNAME}"
+  install_import_libraries "$LOCAL_LIB"
   sha256_of "${DEST}/${LIBNAME}" > "${DEST}/${LIBNAME}.sha256"
   cat > "${DEST}/engine.source" <<EOF
 engine.source=local
@@ -115,13 +130,14 @@ EXTRACT_TMP="$(mktemp -d "${DEST}/.extract.XXXXXX")"
 trap 'rm -rf "$EXTRACT_TMP"' EXIT
 tar -xzf "$TARBALL" -C "$EXTRACT_TMP"
 
-FOUND="$(find "$EXTRACT_TMP" -type f \( -name 'libchdb.so' -o -name 'libchdb.dylib' \) | head -n1)"
-[ -n "$FOUND" ] || die "no libchdb.so/.dylib inside ${ASSET}"
+FOUND="$(find "$EXTRACT_TMP" -type f \( -name 'libchdb.so' -o -name 'libchdb.dylib' -o -name 'libchdb.dll' \) | head -n1)"
+[ -n "$FOUND" ] || die "no libchdb.so/.dylib/.dll inside ${ASSET}"
 
 # Atomic rename: a half-written shared library must never be visible under its real name.
 cp -f "$FOUND" "${DEST}/${LIBNAME}.tmp"
 mv -f "${DEST}/${LIBNAME}.tmp" "${DEST}/${LIBNAME}"
 chmod 0755 "${DEST}/${LIBNAME}"
+install_import_libraries "$FOUND"
 sha256_of "${DEST}/${LIBNAME}" > "${DEST}/${LIBNAME}.sha256"
 cat > "${DEST}/engine.source" <<EOF
 engine.source=release

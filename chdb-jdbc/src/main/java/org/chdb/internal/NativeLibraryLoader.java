@@ -45,7 +45,8 @@ import java.util.Set;
  * {@code @loader_path}/{@code $ORIGIN}. Loading {@code libchdb} first by absolute path puts it in
  * the process's global symbol namespace, so the shim's dependency is already satisfied when
  * it is opened -- and {@code chdb_classify_query_n}, resolved by {@code dlsym(RTLD_DEFAULT)},
- * is findable.
+ * is findable. Windows has neither rpaths nor a global namespace, but satisfies the shim's import
+ * of {@code libchdb.dll} from the module already loaded under that name.
  *
  * <h2>One owner ClassLoader</h2>
  * A JVM can hold one copy of a JNI library, and it belongs to the ClassLoader that loaded it
@@ -277,7 +278,7 @@ public final class NativeLibraryLoader {
         // Useful for a development tree or a distribution that installs the libraries
         // system-wide; the error below is what a normal application actually hits.
         try {
-            System.loadLibrary("chdb");
+            System.loadLibrary(platform.engineLoadName());
             System.loadLibrary("chdb_java_jni");
         } catch (UnsatisfiedLinkError e) {
             // Naming the packages that *are* on the classpath, when they are for some other
@@ -366,18 +367,29 @@ public final class NativeLibraryLoader {
                             + "): "
                             + message
                             + "\n"
-                            + noexecHint(library),
+                            + loadFailureHint(platform),
                     e);
         }
     }
 
-    private static String noexecHint(Path library) {
-        return "If the path above is under a temporary directory, check that the filesystem"
-                + " allows mapping executable pages: a /tmp mounted noexec, or a read-only"
-                + " container filesystem, makes a correct library unloadable. Point -D"
-                + PROP_CACHE_DIR
-                + " at a writable directory on an exec-permitting filesystem, or unpack the"
-                + " libraries yourself and use -D"
+    private static String loadFailureHint(Platform platform) {
+        // The JVM hands Windows the path in the system code page, so a path outside it does not
+        // load even though Java itself can read the file.
+        String hint =
+                "windows".equals(platform.os())
+                        ? "chDB needs Windows 10 version 1607, Windows Server 2016 or later. Check"
+                                + " that antivirus software or an application control policy does"
+                                + " not block the library, and that every character of the path"
+                                + " above is in the system code page. Point -D"
+                                + PROP_CACHE_DIR
+                                + " at another directory"
+                        : "If the path above is under a temporary directory, check that the filesystem"
+                                + " allows mapping executable pages: a /tmp mounted noexec, or a read-only"
+                                + " container filesystem, makes a correct library unloadable. Point -D"
+                                + PROP_CACHE_DIR
+                                + " at a writable directory on an exec-permitting filesystem";
+        return hint
+                + ", or unpack the libraries yourself and use -D"
                 + PROP_LIBRARY_PATH
                 + ".\nIf the library was unpacked successfully before and only now fails to"
                 + " load, the cached copy may have been corrupted since. Delete the directory"
@@ -650,7 +662,7 @@ public final class NativeLibraryLoader {
                             PosixFilePermission.OTHERS_EXECUTE);
             Files.setPosixFilePermissions(path, permissions);
         } catch (UnsupportedOperationException ignored) {
-            // Not a POSIX filesystem. Both supported platforms are, so this is defensive.
+            // Not a POSIX filesystem: Windows, which needs no executable bit.
         }
     }
 

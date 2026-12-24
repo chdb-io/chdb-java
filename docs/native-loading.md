@@ -3,7 +3,8 @@
 ## Where the libraries come from
 
 Two shared libraries: the engine (`libchdb.so`, ~350 MB) and a small JNI shim
-(`libchdb_java_jni.{so,dylib}`, ~130 KB). The driver looks for them in this order:
+(`libchdb_java_jni.{so,dylib}`, ~130 KB). On Windows they are `libchdb.dll` and
+`chdb_java_jni.dll`. The driver looks for them in this order:
 
 1. **`-Dchdb.library.path=<dir>`** — a directory holding both. Used as-is: no copying, no
    checksum gate. You chose these bytes.
@@ -18,7 +19,8 @@ Maven coordinate in the message, not something to download at runtime.
 The engine is loaded first, then the shim. The shim records its dependency on the engine as
 `@rpath/libchdb.so` (macOS) or `libchdb.so` with `RUNPATH=$ORIGIN` (Linux), so it resolves the
 copy next to it — and loading the engine by absolute path first also puts its symbols in the
-global namespace, which is how the driver probes for optional entry points.
+global namespace, which is how the driver probes for optional entry points. Windows takes the
+engine for the shim from the DLLs already loaded, so it needs no `PATH` entry there.
 
 ## Unpacking
 
@@ -51,7 +53,11 @@ proves the directory is usable.
 Cold start is a few seconds (unpack and verify 350 MB); warm start is around a tenth of a
 second.
 
-The cache is safe to delete. It is rebuilt on next use.
+The cache is safe to delete. It is rebuilt on next use. Windows does not delete a DLL that is in
+use, so there every JVM that loaded it has to exit first.
+
+`$TMPDIR` here stands for `java.io.tmpdir`, which on Windows is normally
+`C:\Users\<user>\AppData\Local\Temp`.
 
 ## System properties
 
@@ -80,6 +86,7 @@ named as the platform expects:
 java -Dchdb.library.path=/opt/chdb -cp app.jar:chdb-jdbc.jar MyApp
 # /opt/chdb/libchdb.so
 # /opt/chdb/libchdb_java_jni.dylib   (macOS) or .so (Linux)
+# on Windows: libchdb.dll and chdb_java_jni.dll
 ```
 
 There is no checksum to compare against on this path, but the engine-version check still runs,
@@ -105,8 +112,8 @@ with a confusing second.
 The **required** set is every `chdb_*` function the shim calls directly — checked by the linker
 at build time and re-checked at load. Missing any of them is a hard failure.
 
-Two are **optional**, resolved with `dlsym` and fine to be absent because they postdate the
-pinned baseline:
+Two are **optional**, resolved with `dlsym` (`GetProcAddress` on Windows) and fine to be absent
+because they postdate the pinned baseline:
 
 | Entry point | Since | If absent |
 |---|---|---|
@@ -130,14 +137,23 @@ push: it resolves the driver from a repository rather than from the reactor and 
 twice, once with `chdb-jdbc` alone and once with a platform package for another architecture.
 It asserts on the text of each message — the coordinate the machine needs in both cases, and
 the "classpath does carry" line in the second — so neither message can quietly stop saying
-what this section says it says. `build` runs it on all four platforms.
+what this section says it says. `build` runs it on every platform. Windows has a package for
+x86_64 only, so there the second run gets the "unsupported platform" message.
 
 **Unsupported platform.** Names the detected `os.name`/`os.arch`/libc and the supported set.
 musl Linux is detected specifically — via `/proc/self/maps`, falling back to `ldd --version` —
-and reported as unsupported rather than left to fail as a link error.
+and reported as unsupported rather than left to fail as a link error. So is an ARM64 JVM on
+Windows.
 
 **`noexec` or read-only cache.** A `/tmp` mounted `noexec` makes a correct library unloadable.
 The message says so and points at `chdb.cache.dir`.
+
+**A DLL that Windows does not load.** Either Windows is older than Windows 10 version 1607, or
+antivirus software or an application control policy blocks the DLL, or its path has characters
+that are not in the system code page, which the JVM cannot pass to Windows — a user name in the
+temporary directory, for example. Point `chdb.cache.dir` at another directory for the last one.
+On a CPU without AVX2 there is no message: the JVM dies with an illegal instruction
+(`0xC000001D`).
 
 **Checksum mismatch.** The package's `sha256sums.txt` disagrees with the unpacked bytes. The
 message gives both digests and says not to use the package.

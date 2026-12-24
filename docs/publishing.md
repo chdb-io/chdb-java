@@ -9,7 +9,7 @@ credentials, configuration and release-readiness gates are complete.
 ## Status
 
 **Central preparation update (2026-11-18):** the Central configuration now selects only JDBC,
-Arrow and the four native platform modules. `flatten-maven-plugin` generates standalone
+Arrow and the five native platform modules. `flatten-maven-plugin` generates standalone
 consumer POMs during ordinary builds as well as releases, so neither the internal parent nor
 BOM is published to Central. The RC workflow below retains its historical parent/BOM layout.
 `scripts/check-consumer-poms.py` rejects unflattened or incomplete consumer metadata before
@@ -31,7 +31,7 @@ See `docs/release-readiness.md` for the current blockers and release-owner decis
 | Publishing plugin | **done** — `central-publishing-maven-plugin`, `autoPublish=false` |
 | Third-party licence inventory | **done** — generated from the engine, shipped in the package, drift-tested |
 | `com.clickhouse.chdb` namespace | **confirmed in preceding Portal review** — Central upload not yet exercised |
-| A way to stage all four platforms for one release | **done** — `.github/workflows/release.yml`, issue #15 |
+| A way to stage all five platforms for one release | **done** — `.github/workflows/release.yml`, issue #15 |
 | Public Maven RC repository | **implemented** — `.github/workflows/rc-release.yml` stages for `maven.chdb.io` |
 | Proof that the artifacts work when consumed from a repository | **done, locally** — `scripts/verify-consumer.sh`, issue #10 |
 | GPG key for the project | **not started** — needs a decision about whose key |
@@ -54,6 +54,9 @@ scripts/build-native.sh macos-x86_64                      # on an Intel Mac
 # OS-named subdirectory, so a macOS JDK has include/darwin and the helper rejects it.
 JAVA_HOME=/path/to/linux-jdk scripts/build-native-in-container.sh linux-x86_64-gnu
 JAVA_HOME=/path/to/linux-jdk scripts/build-native-in-container.sh linux-aarch64-gnu
+
+# Windows, in Git Bash
+scripts/build-native.sh windows-x86_64
 
 mvn versions:set -DnewVersion=1.1.0        # a release, not the -SNAPSHOT in the POM
 mvn -Prelease deploy
@@ -82,14 +85,14 @@ describes the pinned release rather than that binary — `build-native.sh` there
 inventory for a local engine and stamps `engine.source=local` in the manifest, which the
 release profile rejects.
 
-**And no single machine can stage all four.** `build-native.sh` refuses to cross-build, on
+**And no single machine can stage all five.** `build-native.sh` refuses to cross-build, on
 purpose: a shim linked for another architecture fails at `System.load()` in a user's JVM rather
 than at build time. Linux is covered from either host by the container helper — given a Linux
 JDK to point `JAVA_HOME` at, which a macOS machine does not have lying around — but macOS
-x86_64 needs an Intel Mac. So assembling a release means either four machines or a release
-workflow, and it is a workflow: `.github/workflows/release.yml` stages each platform on its own
-runner, uploads `target/native/` as an artifact, and downloads all four into one deploy job
-that runs `mvn -Prelease deploy`. That was issue #15.
+x86_64 needs an Intel Mac and Windows needs Windows. So assembling a release means either five
+machines or a release workflow, and it is a workflow: `.github/workflows/release.yml` stages each
+platform on its own runner, uploads `target/native/` as an artifact, and downloads all five into
+one deploy job that runs `mvn -Prelease deploy`. That was issue #15.
 
 Three things about it that are decisions rather than mechanics, recorded at length in the
 workflow's own header and summarised here:
@@ -128,11 +131,11 @@ and the publishing plugin talks to Sonatype. What it adds:
 
 - `maven-gpg-plugin` at `verify`, with `--pinentry-mode loopback` so the passphrase can come
   from a CI secret rather than a terminal.
-- `central-publishing-maven-plugin` with `autoPublish=false`. A release here spans six
+- `central-publishing-maven-plugin` with `autoPublish=false`. A release here spans seven
   library modules and hundreds of megabytes; it cannot be unpublished. A human
   confirming the bundle in the portal is worth
   the extra step, at least until several releases have gone out uneventfully.
-- Sources and javadoc jars. `chdb-jdbc` and `chdb-arrow` produce real ones. The four native packages produce
+- Sources and javadoc jars. `chdb-jdbc` and `chdb-arrow` produce real ones. The five native packages produce
   empty ones — Central requires both for every non-`pom` artifact, and a package whose whole
   content is two shared libraries has no Java to document. They are empty by construction
   rather than by accident: `maven-source-plugin` would emit nothing at all and the upload would
@@ -224,15 +227,15 @@ The published percentiles:
 
 Ours, measured rather than estimated:
 
-- **Release size ≈ 510 MB** in any month we release. The four native packages are
-  98 + 114 + 129 + 166 MB — each jar tracks its engine tarball almost exactly — plus ~6 MB of
-  driver javadoc and ~1 MB of everything else.
-- **File count ≈ 100.** Six artifacts × (jar, sources, javadoc, pom) × (file + `.asc` + `.sha1`
+- **Release size ≈ 670 MB** in any month we release. The five native packages are
+  104 + 121 + 148 + 166 MB with chdb-core 26.12 and 126 MB for Windows — each jar tracks its
+  engine tarball almost exactly — plus ~6 MB of driver javadoc and ~1 MB of everything else.
+- **File count ≈ 110.** Seven artifacts × (jar, sources, javadoc, pom) × (file + `.asc` + `.sha1`
   + `.md5`). Below even the 90th percentile of 1,167.
 - **Release count: 1.**
 
-So in a release month we are at roughly the 97th percentile on size, and near the floor on the
-other two. **Cadence does not reduce that number** — publishing every three months does not
+So in a release month we are between the 97th and the 98th percentile on size, and near the floor
+on the other two. **Cadence does not reduce that number** — publishing every three months does not
 make a release month cheaper, it makes the other two months empty. Anyone reasoning from a
 three-month average will get this wrong.
 
@@ -242,7 +245,7 @@ What cadence does change is the thing enforcement actually looks at. Sonatype's 
 > sustained basis
 
 and the exception form asks specifically "whether usage is sustained, occasional, or
-event-driven". A ~510 MB release every two to three months, with nothing in between, is the
+event-driven". A ~670 MB release every two to three months, with nothing in between, is the
 textbook occasional pattern rather than a sustained one. That is the case to make, and it is a
 much better case than a smoothed average would have been.
 
@@ -251,11 +254,11 @@ real numbers at <https://central.sonatype.com/publishing/usage>, then mail
 `central-support@sonatype.com` with what the exception form asks for:
 
 - organisation and namespace (`com.clickhouse.chdb`)
-- what it is: four per-platform packages of an embedded analytical database engine, where the
+- what it is: five per-platform packages of an embedded analytical database engine, where the
   size is a ~326 MB prebuilt native library per platform and cannot meaningfully be reduced
 - the publishing pattern: event-driven, one release every two to three months, tracking chDB
   engine releases
-- what we are asking for: a release-size threshold that accommodates ~510 MB in a release month
+- what we are asking for: a release-size threshold that accommodates ~670 MB in a release month
 
 **Confirm rather than assume:** from 1 October 2026 artifacts of a *commercial nature* require
 Publisher Pro regardless of volume. Whether chDB counts is for whoever owns the relationship.
@@ -268,8 +271,9 @@ Apache-2.0, `LICENSE` in the repository, declared in the POM. Nothing to do.
 ### The redistributed engine
 
 Each platform package ships a ~326 MB `libchdb.so` verbatim from a chdb-core release. It
-statically links ClickHouse and **1038 third-party components** on v26.11.2-rc.3 (1081 on
-v26.11.1 and v26.11.0-rc.3; 1082 on v26.11.0-rc.1/rc.2; 968 through v26.7.3).
+statically links ClickHouse and **863 third-party components** on v26.12.1-rc.1 (1038 on
+v26.11.2-rc.3; 1081 on v26.11.1 and v26.11.0-rc.3; 1082 on v26.11.0-rc.1/rc.2; 968 through
+v26.7.3).
 
 That number, and the licence of each one, comes from the engine itself:
 
@@ -291,7 +295,7 @@ change what we redistribute.
 wrong.
 
 The file is generated on whichever platform the person doing the bump has, but it is asserted
-on all four: `LicenseInventoryIT` runs in every platform job and queries that job's own engine,
+on all five: `LicenseInventoryIT` runs in every platform job and queries that job's own engine,
 so a component set that differs between platforms fails CI rather than shipping.
 
 The first two times, the inventory came out **byte-identical** to its predecessor — same 968
@@ -326,30 +330,62 @@ permissive, apart from two `Third-party notices` entries pointing at the
 `THIRD_PARTY_NOTICES` files of `mongo-c-driver` and `zxc`, both components that were already
 there under Apache and BSD. One copyleft entry left: the MPL-2.0 `webpki-roots-0.26.1` is no
 longer vendored, and the `webpki-roots` 1.0.x copies that remain are CDLA-Permissive-2.0. The
-copyleft set below is therefore ten, down from eleven.
+copyleft set was therefore ten, down from eleven.
+
+The eighth, for the v26.12.1-rc.1 pre-release, has 863 entries, from its Windows x86_64 release
+binary. The Linux x86_64 binary of v26.12.0 gives the same file, and the other three v26.12.0
+binaries hold the same licence paths. 194 component names left and 40 arrived, every arrival
+under a permissive licence. ClickHouse 26.12 replaced many C and C++ libraries with its own code
+(`xz`, `zlib-ng`, `librdkafka`, `mariadb-connector-c` and others) and dropped Rust crates
+(`skim`, `wasmi`, the `ort` and `openvino` families and others). Seven copyleft entries left with
+them, so the copyleft set below is three.
+
+**What the inventory leaves out.** `system.licenses` lists the directories in `contrib` that have
+a licence file, the vendored Rust crates, Poco, and two libraries whose code was adapted into the
+engine's sources, `replxx` and `sqids-blocklist`. A search of the v26.12.1-rc.1 sources for other
+notices found code and data that it does not list. New since v26.11.2-rc.3:
+
+- the English LemmaGen model of `lemmatize()`, under **CC BY-SA 4.0**
+  (`src/Interpreters/LemmatizerModels`). It is in the binaries of all five platforms;
+- a port of `libdeflate` (MIT, `src/IO/Deflate`), which the previous inventory listed as a
+  library;
+- code derived from the `minlz` crate (Apache-2.0, `src/Compression/MinLZ*`), with a histogram by
+  Harold Aptroot (MIT);
+- in `libchdb.dll` only, the mingw-w64 runtime and winpthreads, which are linked statically.
+
+There before: small pieces under `base`, such as musl, `pcg-random`, `widechar_width` and `itoa`,
+and `ulid-c` and `consistent-hashing` in `contrib`, all without a copyleft licence.
+
+The licence README in each package names the new ones. The right place for all of them is
+`system.licenses` itself, or a notice file in the engine's archive: that is a request for
+chdb-core and ClickHouse.
 
 ### The one open question
 
 Reading the inventory rather than guessing at it: most components are permissive, and several
 that a filename scan calls GPL are dual licensed with the permissive half in force — `zstd` is
-BSD-3, `rocksdb` is Apache-2.0, `liburing` is MIT, `ittapi` is `GPL-2.0-only OR BSD-3-Clause`.
+BSD-3, `rocksdb` is Apache-2.0, `liburing` is MIT, `r-efi` is
+`MIT OR Apache-2.0 OR LGPL-2.1-or-later`.
 
-Ten carry a copyleft licence with no permissive alternative, in two families:
+Three carry a copyleft licence with no permissive alternative, in two families:
 
 ```
-lemmagen-c   libgsasl   libssh   mariadb-connector-c   xz                    (LGPL)
-cbindgen   defer-drop   fortanix-sgx-abi   shuffling-allocator   timer       (MPL-2.0)
+libssh                          (LGPL)
+cbindgen   fortanix-sgx-abi     (MPL-2.0)
 ```
+
+The LemmaGen model, which the inventory does not list, is a fourth case: CC BY-SA 4.0 asks for
+attribution, and for the same licence on a changed model.
 
 LGPL carries obligations under **static** linking that it does not under dynamic, and
 `libchdb.so` links everything statically — its only shared dependencies are `libc`, `libm`,
 `libdl`, `librt`, `libpthread` and the loader. MPL-2.0 is weaker: file-level copyleft, with no
 relinking requirement, so the obligation is to offer the source of any modified MPL file.
 
-Several of the MPL components are plainly build-time Rust tooling — `cbindgen` generates
+Both MPL components are plainly build-time Rust tooling — `cbindgen` generates
 headers, `fortanix-sgx-abi` is for SGX enclaves — and are unlikely to be in a chDB build at
-all. But *unlikely* is not *established*, which is the same problem as with the LGPL five:
-whether any of the ten is actually in the binary cannot be settled from the binary. It is
+all. But *unlikely* is not *established*, which is the same problem as with `libssh`:
+whether any of the three is actually in the binary cannot be settled from the binary. It is
 stripped to 582 dynamic symbols and links statically. `nm` finds no `ssh_`, `mysql_`, `numa_`,
 `lzma_` or `gsasl_` symbols, which proves nothing either way. That question belongs to the
 engine build configuration.
@@ -359,12 +395,12 @@ and npm by chdb-io. Whatever notice and offer-of-source obligations attach, atta
 So the task is to **inherit and verify**, not to derive an answer here:
 
 1. Ask chdb-core maintainers for the notice bundle their PyPI and npm releases ship, and the
-   position taken on the five LGPL components. If there is one, mirror it.
+   position taken on `libssh` and the LemmaGen model. If there is one, mirror it.
 2. If there is not, that is a finding about all three distributions, and should be raised as
    such rather than solved inside this repository.
 
-`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those ten, so an
-eleventh appearing in a future engine fails CI rather than shipping unnoticed — as does one
+`LicenseInventoryIT.copyleftComponentsAreTheKnownSet` pins the set to exactly those three, so a
+fourth appearing in a future engine fails CI rather than shipping unnoticed — as does one
 leaving, which is how the removals of `numactl` and the MPL-2.0 `webpki-roots` surfaced. It
 matches a copyleft *family* pattern —
 AGPL, GPL, LGPL, MPL, EPL, CDDL, CPL, OSL, SSPL, EUPL, CeCILL, QPL — and then subtracts an
@@ -423,7 +459,7 @@ Each step can invalidate the next, so:
 | `com.clickhouse.chdb` namespace permission | ClickHouse Central workspace admin | required before stable release |
 | Sonatype account and portal token | any maintainer | no |
 | A publishing-limit exception | Sonatype support | yes, if the numbers need it |
-| **Position on the ten copyleft components** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
+| **Position on the three copyleft components and the LemmaGen model** | **chdb-io / ClickHouse legal** | **yes — the only real gate** |
 | Whether chDB is "commercial" for Central | whoever owns the Sonatype relationship | yes |
 
 ---
@@ -436,16 +472,16 @@ POMs stay at `1.1.0-SNAPSHOT`; `.github/workflows/rc-release.yml` derives `1.1.0
 sets it in the build workspace. The Central release workflow explicitly excludes `-rc.*`
 tags, so the same tag cannot start both publication routes.
 
-The RC workflow builds on all four native runners, tests Arrow against each staged pair,
+The RC workflow builds on all five native runners, tests Arrow against each staged pair,
 and produces a `maven-repository` artifact containing the parent POM, BOM, JDBC, optional
-Arrow and all four platform packages. **A successful workflow does not publish them.** After
+Arrow and all five platform packages. **A successful workflow does not publish them.** After
 inspecting that artifact, use the [Vercel Maven gateway runbook](../deploy/vercel-maven/README.md)
 to upload it manually. `scripts/publish-rc-repository.sh` checks all versioned paths before
 upload and refuses to overwrite a previously published artifact.
 
-The [RC build](https://github.com/chdb-io/chdb-java/actions/runs/43980175644) passed on all
-four platforms. Its 70 immutable Maven files were uploaded manually; the public copies of
-all 14 JAR/POM files matched the staged SHA-256 values, and a fresh-cache macOS arm64 consumer
+The [RC build](https://github.com/chdb-io/chdb-java/actions/runs/43980175644) passed on the
+four Linux and macOS platforms. Its 70 immutable Maven files were uploaded manually; the public
+copies of all 14 JAR/POM files matched the staged SHA-256 values, and a fresh-cache macOS arm64 consumer
 ran JDBC and Arrow against the published `1.1.0-rc.1` package.
 
 Consumers add `https://maven.chdb.io` as a Maven repository and specify the exact RC version;

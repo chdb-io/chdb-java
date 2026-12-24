@@ -272,5 +272,12 @@
         <chdb.it.library.path>${project.basedir}/../chdb-native-linux-aarch64-gnu/target/native/META-INF/chdb/native/linux/aarch64</chdb.it.library.path>
       </properties>
     </profile>
+    <profile>
+      <id>it-platform-windows-x86_64</id>
+      <activation><os><family>windows</family><arch>amd64</arch></os></activation>
+      <properties>
+        <chdb.it.library.path>${project.basedir}/../chdb-native-windows-x86_64/target/native/META-INF/chdb/native/windows/x86_64</chdb.it.library.path>
+      </properties>
+    </profile>
   </profiles>
 </project>
